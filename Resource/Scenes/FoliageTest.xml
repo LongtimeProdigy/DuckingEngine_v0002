@@ -3,6 +3,6 @@
 	<Terrain Geometry="Grid" World="Scenes/FoliageTest/Terrain/terrain.xml"
 	         ModelProperty="Scenes/FoliageTest/TerrainMaterial.xml"
 	         OriginX="600" OriginZ="600" />
-	<Grass PlacementMap="Scenes/FoliageTest/GrassPlacement.png" TileGridSide="96" HeightMaskStrength="1" AlbedoScale="0.64" />
+	<StaticMeshPlacements Path="Scenes/FoliageTest/Pasture.xml" />
 	<StaticMeshPlacements Path="Scenes/FoliageTest/Vegetation.xml" />
 </Level>

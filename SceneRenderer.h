@@ -94,6 +94,7 @@ namespace DK
 
         // CPU Data
 		bool _renderLocalScene = false;
+		bool _foliageTransmissionEnabled = true;
 
         // SceneConstant
 		SceneConstantBuffer _sceneConstantBufferData;

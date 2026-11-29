@@ -248,6 +248,19 @@ namespace DK
 				return nullptr;
 			}
 
+			float foliageTransmission = 0.0f;
+			if (src.extras.Has("foliageTransmission"))
+			{
+				const tinygltf::Value& value = src.extras.Get("foliageTransmission");
+				const double factor = value.GetNumberAsDouble();
+				if (value.IsNumber() == false || std::isfinite(factor) == false || factor < 0.0 || factor > 1.0)
+				{
+					DK_ASSERT_LOG(false, "glTF material foliageTransmission must be a number in [0, 1]: %s", src.name.c_str());
+					return nullptr;
+				}
+				foliageTransmission = static_cast<float>(factor);
+			}
+
 			SceneRenderer& sceneRenderer = DuckingEngine::getInstance().getSceneRenderWritable();
 			const MaterialDefinition* materialDefinition = sceneRenderer.getMaterialDefinition("StaticMeshStandard");
 			if (materialDefinition == nullptr)
@@ -289,6 +302,8 @@ namespace DK
 					static_cast<MaterialParameterFloat&>(parameter).setParameterValue(static_cast<float>(src.normalTexture.scale));
 				else if (nameHash == StringUtil::hash("_occlusionStrength"))
 					static_cast<MaterialParameterFloat&>(parameter).setParameterValue(static_cast<float>(src.occlusionTexture.strength));
+				else if (nameHash == StringUtil::hash("_foliageTransmission"))
+					static_cast<MaterialParameterFloat&>(parameter).setParameterValue(foliageTransmission);
 				else if (nameHash == StringUtil::hash("_alphaCutoff") && src.alphaMode == "MASK")
 					static_cast<MaterialParameterFloat&>(parameter).setParameterValue(static_cast<float>(src.alphaCutoff));
 			}

@@ -2,13 +2,14 @@
 	<SubMeshArr Count="1">
 		<SubMesh Name="TerrainClipMap">
 			<Parameters>
-				<Parameter Name="_diffuseTexture" Type="Texture">Scenes/textures/forest_leaves_02_albedo.dds</Parameter>
-				<Parameter Name="_soilDiffuseTexture" Type="Texture">Scenes/textures/dirt_floor_albedo.dds</Parameter>
-				<Parameter Name="_mossSurfaceTexture" Type="Texture">Scenes/textures/forest_leaves_02_surface.dds</Parameter>
-				<Parameter Name="_soilSurfaceTexture" Type="Texture">Scenes/textures/dirt_floor_surface.dds</Parameter>
-				<Parameter Name="_rockDiffuseTexture" Type="Texture">Scenes/textures/forest_ground_04_albedo.dds</Parameter>
-				<Parameter Name="_rockSurfaceTexture" Type="Texture">Scenes/textures/forest_ground_04_surface.dds</Parameter>
-				<Parameter Name="_groundCoverageTexture" Type="Texture">Scenes/FoliageTest/GroundCoverage.png</Parameter>
+				<!-- Grass 004 from ambientCG, CC0. The zero mask preserves the authored grass colors. -->
+				<Parameter Name="_diffuseTexture" Type="Texture">Scenes/FoliageTest/grass_004_albedo.dds</Parameter>
+				<Parameter Name="_soilDiffuseTexture" Type="Texture">Scenes/FoliageTest/grass_004_albedo.dds</Parameter>
+				<Parameter Name="_mossSurfaceTexture" Type="Texture">Scenes/FoliageTest/grass_004_surface.dds</Parameter>
+				<Parameter Name="_soilSurfaceTexture" Type="Texture">Scenes/FoliageTest/grass_004_surface.dds</Parameter>
+				<Parameter Name="_rockDiffuseTexture" Type="Texture">Scenes/FoliageTest/grass_004_albedo.dds</Parameter>
+				<Parameter Name="_rockSurfaceTexture" Type="Texture">Scenes/FoliageTest/grass_004_surface.dds</Parameter>
+				<Parameter Name="_groundCoverageTexture" Type="Texture">Texture/0x00000000.png</Parameter>
 			</Parameters>
 		</SubMesh>
 	</SubMeshArr>

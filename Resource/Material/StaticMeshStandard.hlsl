@@ -4,6 +4,7 @@
 #include "CommonTexture.hlsl"
 #include "CommonRendering.hlsl"
 #include "GBufferCommon.hlsl"
+#include "Assert.hlsl"
 
 #define DK_SHADER_STATIC_VERTEX
 #include "ShaderStructures.h"
@@ -44,6 +45,7 @@ cbuffer StaticMeshStandard : register(b2)
     TextureParameter _occlusionTexture;
     float _normalScale;
     float _occlusionStrength;
+    float _foliageTransmission;
 }
 
 VS_OUTPUT TransformStaticMeshVertex(StaticMeshVertex input, float4x4 worldMatrix)
@@ -120,7 +122,8 @@ GBufferOutput PSMain(VS_OUTPUT input)
     if (_occlusionTexture != DK_MISSING_MATERIAL_TEXTURE)
         occlusion = lerp(1.0f, getTexture(_occlusionTexture).Sample(bilinearRepeatSampler, input._uv).r, _occlusionStrength);
 
-    return writeGBuffer(albedo.rgb, normal, metallic, roughness, 0, occlusion);
+    GPUASSERT(_foliageTransmission >= 0.0f && _foliageTransmission <= 1.0f);
+    return writeGBuffer(albedo.rgb, normal, metallic, roughness, 0, occlusion, _foliageTransmission);
 }
 
 #endif

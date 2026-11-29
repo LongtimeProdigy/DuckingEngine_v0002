@@ -1320,6 +1320,7 @@ namespace DK
                             atmosphere.validate();
 #endif
 						}
+						InspectorProperty("Foliage transmission", [&] { ImGui::Checkbox("##value", &_foliageTransmissionEnabled); });
 						if (ImGui::CollapsingHeader("Scattering"))
 						{
 							InspectorProperty("Rayleigh height", [&] { ImGui::InputFloat("##value", &atmosphere._rayleighHeight, 0, 0, "%.6f"); });
@@ -2405,6 +2406,8 @@ namespace DK
 				setRootConstantParameter("_normalRoughnessIndex", gbuffer._colors[1]._texture->getSRV());
 				setRootConstantParameter("_materialIndex", gbuffer._colors[2]._texture->getSRV());
 				setRootConstantParameter("_depthIndex", gbuffer._depth._texture->getSRV());
+				const uint32 foliageTransmissionEnabled = _foliageTransmissionEnabled ? 1u : 0u;
+				setRootConstantParameter("_foliageTransmissionEnabled", foliageTransmissionEnabled);
 				setConstantBuffer("SceneConstantBuffer", _sceneConstantBuffer);
 				setConstantBuffer("AtmosphereConstantBuffer", _atmosphereConstantBuffer);
 				SceneManager::PostProcess& postProcess = DuckingEngine::getInstance().getSceneManagerWritable().getPostProcessWritable();
