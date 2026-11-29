@@ -349,5 +349,7 @@ healthchecksdb
 /DKBlenderAddnos/MapAssets/
 
 # except lib
-!lib/dxc_2026_08_11/[Bb]in/x64
-!lib/dxc_2026_08_11/lib/x64
+!lib/dxc_2026_08_11/[Bb]in/
+!lib/dxc_2026_08_11/[Bb]in/x64/
+!lib/dxc_2026_08_11/[Bb]in/x64/dxcompiler.dll
+!lib/dxc_2026_08_11/[Bb]in/x64/dxil.dll
