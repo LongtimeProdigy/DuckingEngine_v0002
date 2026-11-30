@@ -339,7 +339,9 @@ ASALocalRun/
 
 # BeatPulse healthcheck temp database
 healthchecksdb
-*.ini
+
+# ImGui local settings
+imgui.ini
 
 # resource
 /Resource/meshai/
@@ -348,8 +350,18 @@ healthchecksdb
 /Resource/editor/data/camera-state.txt.tmp
 /DKBlenderAddnos/MapAssets/
 
-# except lib
-!lib/dxc_2026_08_11/[Bb]in/
-!lib/dxc_2026_08_11/[Bb]in/x64/
-!lib/dxc_2026_08_11/[Bb]in/x64/dxcompiler.dll
-!lib/dxc_2026_08_11/[Bb]in/x64/dxil.dll
+# Temporary PPT work
+/.ppt-captures/
+/.ppt-edit-20261123/
+/.ppt-quality-20261126/
+
+# DXC x64 build dependencies
+!/lib/dxc_2026_08_11/[Bb]in/
+/lib/dxc_2026_08_11/[Bb]in/*
+!/lib/dxc_2026_08_11/[Bb]in/x64/
+/lib/dxc_2026_08_11/[Bb]in/x64/*
+!/lib/dxc_2026_08_11/[Bb]in/x64/dxcompiler.dll
+!/lib/dxc_2026_08_11/[Bb]in/x64/dxil.dll
+!/lib/dxc_2026_08_11/lib/x64/
+/lib/dxc_2026_08_11/lib/x64/*
+!/lib/dxc_2026_08_11/lib/x64/dxcompiler.lib
