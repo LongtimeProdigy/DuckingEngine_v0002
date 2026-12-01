@@ -81,8 +81,7 @@ namespace DK
 		RenderPass* _finalOutputPass = nullptr;
 		RenderPass* _mainGeometryPass = nullptr;
 		const RenderPassInstance* _mainGeometryClearPass = nullptr;
-		const RenderPassInstance* _surfaceCapturePass = nullptr;
-		const RenderPassInstance* _nearShadowPasses[DK_ATMOSPHERE_SHADOW_CASCADE_COUNT - 1] = {};
+		const RenderPassInstance* _shadowCascadePasses[DK_ATMOSPHERE_SHADOW_CASCADE_COUNT] = {};
 
         // Debug
 #if defined(USE_IMGUI)
@@ -132,9 +131,8 @@ namespace DK
         AtmosphereConstantBuffer _cachedSurfaceParameters;          // refresh flag를 설정하기 위한 prev저장용일뿐임
         float _surfaceCaptureExtent = 2000.0f;
         float _surfaceCaptureDepth = 8000.0f;
-        IBufferRef _surfaceSceneConstantBuffer = nullptr;
-        IBufferRef _nearShadowSceneConstants[DK_ATMOSPHERE_SHADOW_CASCADE_COUNT - 1];
-        SceneConstantBuffer _surfaceSceneConstantsData[DK_ATMOSPHERE_SHADOW_CASCADE_COUNT];
+        IBufferRef _shadowCascadeSceneConstantBuffers[DK_ATMOSPHERE_SHADOW_CASCADE_COUNT];
+        SceneConstantBuffer _shadowCascadeSceneConstantsData[DK_ATMOSPHERE_SHADOW_CASCADE_COUNT];
         uint32 _staticMeshDrawCount = 0;
         uint32 _staticMeshInstanceCount = 0;
         uint32 _staticMeshVisibleChunkCount = 0;
