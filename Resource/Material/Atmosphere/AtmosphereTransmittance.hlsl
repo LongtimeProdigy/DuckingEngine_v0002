@@ -51,7 +51,7 @@ float2 atmosphereLutCoordinates(float heightAtReference, float mu)
     return float2(0.5f * (s + 1.0f), sqrt(saturate((heightAtReference - atmosphereTransitionHeight()) / (_atmosphereRadius - _densityTransitionRadius))));
 }
 
-// heightAtReference에서 태양 방향으로 _atmosphereRadius까지의 ‘성분별 밀도 적분값’을 반환
+// heightAtReference에서 태양 방향으로 _atmosphereRadius까지의 ‘성분별 밀도 적분값’을 반환. LUT를 직접 사용하지만 LUT사용불가면 직접적분값을 반환
 AtmosphereOpticalDepth atmosphereSunOpticalDepthOutsideTransitionRadius(float heightAtReference, float radialDot, float pathLength, bool allowReference = true)
 {
     if (pathLength <= 0.0f)
@@ -62,10 +62,8 @@ AtmosphereOpticalDepth atmosphereSunOpticalDepthOutsideTransitionRadius(float he
         return empty;
     }
 
-#if defined(ATMOSPHERE_FORCE_LUT)
     GPUASSERT(heightAtReference >= atmosphereTransitionHeight() && heightAtReference <= _atmosphereRadius - _densityReferenceRadius);
-    heightAtReference = clamp(heightAtReference, atmosphereTransitionHeight(), _atmosphereRadius - _densityReferenceRadius);
-#else
+#if !defined(ATMOSPHERE_FORCE_LUT)
     if (atmosphereUsesLut(allowReference) == false || heightAtReference < atmosphereTransitionHeight() || heightAtReference > _atmosphereRadius - _densityReferenceRadius)
     {
         GPUASSERT(heightAtReference <= (_atmosphereRadius - _densityReferenceRadius), float4(heightAtReference, atmosphereTransitionHeight(), _atmosphereRadius - _densityReferenceRadius, allowReference ? 1 : 0));
@@ -76,20 +74,19 @@ AtmosphereOpticalDepth atmosphereSunOpticalDepthOutsideTransitionRadius(float he
     const float radius = _densityReferenceRadius + heightAtReference;
     GPUASSERT(isfinite(radius) && radius >= 1e-10f, float4(radius, heightAtReference, _densityReferenceRadius, radialDot));
     GPUASSERT(abs(radialDot) <= radius, float4(radialDot, _densityReferenceRadius, heightAtReference, radialDot / radius));
-    const float mu = radialDot / radius; // radialDot은 (_densityReferenceRadius + heightAtReference) * cos이므로, 정밀도 문제로 clamp처리
-    const float2 texel = atmosphereLutCoordinates(heightAtReference, clamp(mu, -1, 1)) * float2(ATMOSPHERE_LUT_WIDTH - 1u, ATMOSPHERE_LUT_HEIGHT - 1u);
+    const float mu = clamp(radialDot / radius, -1, 1); // radialDot은 radius * cos이므로, 정밀도 문제로 clamp처리
+    const float2 texel = atmosphereLutCoordinates(heightAtReference, mu) * float2(ATMOSPHERE_LUT_WIDTH - 1u, ATMOSPHERE_LUT_HEIGHT - 1u);
     const uint2 p0 = uint2(texel);
     const uint2 p1 = min(p0 + 1u, uint2(ATMOSPHERE_LUT_WIDTH - 1u, ATMOSPHERE_LUT_HEIGHT - 1u));
     const float2 blend = frac(texel);
 
     const Texture2D<float4> lut = getTexture(_transmittanceLutIndex);
-    // 직접 clamp sampler를 수행. 추후에 clamp sampler롤 바인딩하고 sampling하는 것 고려
+    // TODO: 직접 clamp sampler를 수행. 추후에 clamp sampler롤 바인딩하고 sampling하는 것 고려
     const float4 a = lut.Load(int3(p0, 0));
     const float4 b = lut.Load(int3(p1.x, p0.y, 0));
     const float4 c = lut.Load(int3(p0.x, p1.y, 0));
     const float4 d = lut.Load(int3(p1, 0));
 
-    // Keep production lookup bounded even when the LUT generation exhausted its budget.
     AtmosphereOpticalDepth result;
     result.value = lerp(lerp(a, b, blend.x), lerp(c, d, blend.x), blend.y);
     GPUASSERT(all(result.value >= 0));
@@ -135,8 +132,7 @@ float atmosphereAbsorptionShell(float height, float radialDot, float length, flo
          + atmosphereAbsorptionGauss(height, radialDot, middle, b, layer);
 }
 
-// Exact integral of the interior profile, matched to the density at the boundary.
-// Core 내부 밀도 모델의 해석적 적분
+// TransitionRadius Core 내부 밀도 모델의 해석적 적분
 float2 atmosphereInteriorOpticalDepth(float heightAtTransition, float radialDot, float pathLength)
 {
     GPUASSERT(_densityTransitionRadius > 1e-6f);
@@ -167,7 +163,7 @@ AtmosphereOpticalDepth atmosphereSunOpticalDepth(float heightAtReference, float 
     if (heightAtReference >= atmosphereTransitionHeight() || pathLength <= 0.0f)
         return atmosphereSunOpticalDepthOutsideTransitionRadius(heightAtReference, radialDot, pathLength, allowReference);
 
-    // TransitionRadius 안일 때
+    // TransitionRadius 안일 때, TransitionRadius Core와의 접점을 찾아서 Density 계산
     const float heightAtTransition = heightAtReference - atmosphereTransitionHeight();
     const float c = heightAtTransition * (2.0f * _densityTransitionRadius + heightAtTransition);
     GPUASSERT(radialDot * radialDot - c >= 0);
@@ -184,12 +180,14 @@ AtmosphereOpticalDepth atmosphereSunOpticalDepth(float heightAtReference, float 
         exitDistance = root - radialDot;
     }
     GPUASSERT(isfinite(exitDistance) && exitDistance >= 0.0f, float4(exitDistance, root, radialDot, c));
-    const float coreLength = min(exitDistance, pathLength); // pathLength가 Core안에서 끝나는 경우 pathLength를 보내줘야하니 min연산
+
+    const float coreLength = min(exitDistance, pathLength); // pathLength가 TransitionRadius Core 안에서 끝나는 경우 pathLength를 보내줘야하니 min연산
     AtmosphereOpticalDepth result;
     result.value = float4(atmosphereInteriorOpticalDepth(heightAtTransition, radialDot, coreLength), atmosphereInteriorAbsorptionDepth(heightAtReference, radialDot, coreLength));
     result.limitReached = 0u;
 
-    if (coreLength < pathLength)    // Core 바깥으로 이어지는 구간이 있으면 더함
+    // Core 바깥으로 이어지는 구간이 있으면 더함
+    if (coreLength < pathLength)
     {
         GPUASSERT(root >= 0);
         GPUASSERT(root <= _densityTransitionRadius, float4(root, _densityTransitionRadius, allowReference ? 1 : 0, 0));
@@ -197,6 +195,7 @@ AtmosphereOpticalDepth atmosphereSunOpticalDepth(float heightAtReference, float 
         result.value += outer.value;
         result.limitReached = outer.limitReached;
     }
+
     return result;
 }
 

@@ -22,6 +22,7 @@ float atmosphereHeight(float3 cameraRelativePosition)
     return numerator / (length(radial) + _densityReferenceRadius);//clamp(, 0, _atmosphereRadius - _densityReferenceRadius);
 }
 
+// positionRalative길이의 방사방향을 direction방향으로의 길이를 반환
 float atmosphereRadialProjection(float3 positionRelative, float3 direction, float height)
 {
     const float radius = _densityReferenceRadius + height;
