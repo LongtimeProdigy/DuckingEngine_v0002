@@ -1,7 +1,7 @@
 #ifndef ATMOSPHERE_INTEGRATION_HLSL
 #define ATMOSPHERE_INTEGRATION_HLSL
 
-#include "Atmosphere/AtmosphereParameters.hlsl"
+#include "Atmosphere/AtmosphereGeometry.hlsl"
 #include "CommonMathConstant.hlsl"
 
 static const float3 gStandardBetaR = float3(3.8e-6f, 13.5e-6f, 33.1e-6f);
@@ -108,8 +108,6 @@ float atmosphereHeightOnRay(float heightAtReference, float radialDot, float t)
     const float radius = sqrt(max(_densityReferenceRadius * _densityReferenceRadius + numerator, 0.0f));
     return numerator / max(radius + _densityReferenceRadius, 1e-10f);
 }
-
-#include "Atmosphere/AtmosphereAbsorptionCore.hlsl"
 
 // 적분 구간 안에서 밀도 변화의 중요한 지점을 찾아, 분할할 위치 t를 반환
 float atmosphereSplitPoint(float heightAtReference, float radialDot, float startPos, float endPos)

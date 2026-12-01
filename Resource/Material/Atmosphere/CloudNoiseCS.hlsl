@@ -1,5 +1,5 @@
 #include "CommonTexture.hlsl"
-#include "Atmosphere/CloudLimits.h"
+#include "Atmosphere/AtmosphereLimits.h"
 
 cbuffer CloudNoiseOutputConstants : register(b2)
 {

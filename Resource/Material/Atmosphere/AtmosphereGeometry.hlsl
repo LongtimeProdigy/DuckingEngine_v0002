@@ -65,4 +65,27 @@ float2 raySphere(const float3 sphereCentre, const float sphereRadius, const floa
     return float2(entry, max(farHit - entry, 0.0f));
 }
 
+// 흡수층 경계 구와 광선이 만나는 두 거리를 정밀도 손실을 줄여 계산한다.
+float2 atmosphereAbsorptionSphereHits(float heightAtReference, float radialDot, float radius)
+{
+    if (radius <= 0.0f)
+        return float2(1e30f, -1e30f);
+
+    GPUASSERT(_densityReferenceRadius >= 0);
+
+    const float height = _densityReferenceRadius + heightAtReference;
+    GPUASSERT(height - abs(radialDot) >= 0);
+    const float triangleHeight = sqrt((height - abs(radialDot)) * (height + abs(radialDot)));    // 파타고라스 정리
+    if (triangleHeight > radius)    // 흡수층 경계 구와 만나지 않음
+        return float2(1e30f, -1e30f);
+
+    GPUASSERT(radius - triangleHeight >= 0);
+    const float root = sqrt((radius - triangleHeight) * (radius + triangleHeight));
+    const float h = heightAtReference - (radius - _densityReferenceRadius); // height - radius지만 정밀도 문제로 이렇게 계산
+    const float c = h * (2.0f * radius + h);
+    const float t1 = -radialDot - (radialDot >= 0.0f ? root : -root);
+    const float t2 = abs(t1) > 1e-10f ? c / t1 : -radialDot;
+    return float2(min(t1, t2), max(t1, t2));
+}
+
 #endif

@@ -4,7 +4,7 @@
 #include "CommonRendering.hlsl"
 #include "CommonTexture.hlsl"
 #include "Atmosphere/AtmosphereGeometry.hlsl"
-#include "Atmosphere/CloudLimits.h"
+#include "Atmosphere/AtmosphereLimits.h"
 
 #define DK_SHADER_CLOUD
 #include "ShaderStructures.h"

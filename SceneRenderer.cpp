@@ -17,7 +17,7 @@
 #include "SceneManager.h"
 #include "ShaderCompiler.h"
 #include "Resource/Material/GrassTiles.h"
-#include "Resource/Material/Atmosphere/CloudLimits.h"
+#include "Resource/Material/Atmosphere/AtmosphereLimits.h"
 
 #include <DirectXCollision.h>
 #include <random>
