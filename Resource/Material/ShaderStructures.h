@@ -100,6 +100,7 @@ struct AtmosphereAbsorptionLayer
 #define DK_SHARED_SHADOW_CASCADES
 #define DK_SHADOW_CASCADE_COUNT 4u
 #define DK_LAST_SHADOW_CASCADE_INDEX (DK_SHADOW_CASCADE_COUNT - 1u)
+#define DK_SHADOW_CASCADE_MAP_SIZE 512u
 
 struct ShadowCascade
 {
@@ -111,8 +112,6 @@ struct ShadowCascade
     DK_SHADER_UINT _normalIndex DK_SHADER_DEFAULT(0);
     DK_SHADER_UINT _materialIndex DK_SHADER_DEFAULT(0);
     DK_SHADER_UINT _depthIndex DK_SHADER_DEFAULT(0);
-    DK_SHADER_UINT _mapSize DK_SHADER_DEFAULT(0);
-    DK_SHADER_UINT3(_padding) DK_SHADER_DEFAULT({});
 };
 
 DK_SHADER_CBUFFER(ShadowCascadeConstantBuffer, b4)
@@ -238,16 +237,17 @@ cbuffer TerrainMeshConstantBuffer : register(b2)
 #if defined(__cplusplus) || defined(DK_SHADER_OCEAN)
 #ifndef DK_SHARED_OCEAN_PARAMS
 #define DK_SHARED_OCEAN_PARAMS
+#define DK_OCEAN_FFT_SIZE 512u
+#define DK_OCEAN_TILE_LENGTH_METERS 512u
+
 DK_SHADER_CBUFFER(OceanParams, b1)
 {
     DK_SHADER_CONST float _timeForOcean;
     DK_SHADER_CONST float _g;
     DK_SHADER_CONST float2 _windDir;
     DK_SHADER_CONST float _heightScale;
-    DK_SHADER_CONST DK_SHADER_UINT _length;
     DK_SHADER_CONST float _A;
     DK_SHADER_CONST float _L;
-    DK_SHADER_CONST DK_SHADER_UINT _N;
     DK_SHADER_CONST DK_SHADER_UINT _h0SRV;
     DK_SHADER_CONST DK_SHADER_UINT _h0UAV;
     DK_SHADER_CONST DK_SHADER_UINT _htUAV;
@@ -257,15 +257,13 @@ DK_SHADER_CBUFFER(OceanParams, b1)
     DK_SHADER_CONST DK_SHADER_UINT _normalUAV;
 
 #ifdef __cplusplus
-    OceanParams(const float time, const float g, const float2& windDir, const float heightScale, const uint32 length, const float A, const float L, const uint32 N, const uint32 h0SRV, const uint32 h0UAV, const uint32 htUAV, const uint32 heightSRV, const uint32 heightUAV, const uint32 normalSRV, const uint32 normalUAV)
+    OceanParams(const float time, const float g, const float2& windDir, const float heightScale, const float A, const float L, const uint32 h0SRV, const uint32 h0UAV, const uint32 htUAV, const uint32 heightSRV, const uint32 heightUAV, const uint32 normalSRV, const uint32 normalUAV)
         : _timeForOcean(time)
         , _g(g)
         , _windDir(windDir)
         , _heightScale(heightScale)
-        , _length(length)
         , _A(A)
         , _L(L)
-        , _N(N)
         , _h0SRV(h0SRV)
         , _h0UAV(h0UAV)
         , _htUAV(htUAV)
@@ -486,8 +484,10 @@ struct GpuAssertRecord
     static_assert(offsetof(TerrainMeshConstantBuffer, _parentOriginRelativeWorldXZ) == 32);
     static_assert(offsetof(TerrainMeshConstantBuffer, _type) == 40 && offsetof(TerrainMeshConstantBuffer, _level) == 44);
     static_assert(offsetof(TerrainMeshConstantBuffer, _hasParent) == 48 && offsetof(TerrainMeshConstantBuffer, _padding) == 52);
-    static_assert(sizeof(OceanParams) == 64);
-    static_assert(offsetof(OceanParams, _N) == 32);
+    static_assert(DK_OCEAN_FFT_SIZE > 0u && (DK_OCEAN_FFT_SIZE & (DK_OCEAN_FFT_SIZE - 1u)) == 0u);
+    static_assert(sizeof(OceanParams) == 56);
+    static_assert(offsetof(OceanParams, _h0SRV) == 28);
+    static_assert(offsetof(OceanParams, _normalUAV) == 52);
     static_assert(sizeof(TerrainSectionConstants) == 16);
     static_assert(offsetof(TerrainSectionConstants, _terrainSectionResident) == 8);
     static_assert(sizeof(TerrainStreamingConstants) == 288);
@@ -508,13 +508,12 @@ struct GpuAssertRecord
     static_assert(offsetof(CloudConstantBuffer, _cloudNoiseIndex) == 40);
     static_assert(offsetof(SceneConstantBuffer, _cameraWorldMatrix) == 32);
     static_assert(sizeof(AtmosphereAbsorptionLayer) == 32, "Match HLSL absorption layer");
-    static_assert(sizeof(ShadowCascade) == 96, "Match HLSL cascade layout");
+    static_assert(sizeof(ShadowCascade) == 80, "Match HLSL cascade layout");
     static_assert(offsetof(ShadowCascade, _albedoIndex) == 64);
     static_assert(offsetof(ShadowCascade, _normalIndex) == 68);
     static_assert(offsetof(ShadowCascade, _materialIndex) == 72);
     static_assert(offsetof(ShadowCascade, _depthIndex) == 76);
-    static_assert(offsetof(ShadowCascade, _mapSize) == 80);
-    static_assert(sizeof(ShadowCascadeConstantBuffer) == 400, "Match HLSL shadow cascade layout");
+    static_assert(sizeof(ShadowCascadeConstantBuffer) == 336, "Match HLSL shadow cascade layout");
     static_assert(offsetof(ShadowCascadeConstantBuffer, _shadowStrength) == 4);
     static_assert(offsetof(ShadowCascadeConstantBuffer, _shadowBias) == 8);
     static_assert(offsetof(ShadowCascadeConstantBuffer, _shadowCascadeBlend) == 12);

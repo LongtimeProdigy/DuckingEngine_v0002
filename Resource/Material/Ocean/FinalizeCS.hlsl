@@ -12,7 +12,7 @@ cbuffer FinalizeCB : register(b0)
 [numthreads(8,8,1)]
 void main(uint3 id : SV_DispatchThreadID)
 {
-    if (id.x >= _N || id.y >= _N || id.z != 0)
+    if (id.x >= DK_OCEAN_FFT_SIZE || id.y >= DK_OCEAN_FFT_SIZE || id.z != 0)
         return;
         
     Texture2D<float4> FFTResult = getTexture(_sourceSRV);
@@ -44,7 +44,7 @@ void main(uint3 id : SV_DispatchThreadID)
     // normalization
     // 텍스처(N*N)을 모두 더했으므로 N*N을 나눠서 normalize해줘야함. 
     // 허나 텍스처가 크면 그 값이 상당히 작게 normalize되기 떄문에 및에서 scaling해주어야함
-    height /= (_N * _N);
+    height /= (DK_OCEAN_FFT_SIZE * DK_OCEAN_FFT_SIZE);
     height *= _heightScale;
 
     RWTexture2D<float4> Height = getTextureRW(_heightUAV);

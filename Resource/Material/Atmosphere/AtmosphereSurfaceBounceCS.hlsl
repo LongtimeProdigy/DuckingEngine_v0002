@@ -41,7 +41,6 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     GPUASSERT(_surfaceBounceSamples <= SURFACE_BOUNCE_MAX_SAMPLES);
     const float scale = 2.0f * max(shadowCascade._right.w, shadowCascade._up.w) / SURFACE_BOUNCE_GRID;    // 긴 축 기준 격자 셀 한 칸의 크기입니다.
     GPUASSERT(scale >= SURFACE_BOUNCE_MIN_CELL_WORLD_SIZE);
-    GPUASSERT(shadowCascade._mapSize >= 1u);
     // 캡처 평면에서 텍셀 하나가 차지하는 면적 : 캡처 전체 면적 = (가로 반폭 × 2) × (세로 반폭 × 2) -> 텍셀 하나 면적 = 캡처 전체 면적 / 텍셀 개수
     float3 bounce = 0.0f;
     if (_shadowCascadesEnabled != 0u)
@@ -59,8 +58,8 @@ void CSMain(uint3 id : SV_DispatchThreadID)
             if (any(sampleUV < 0.0f) || any(sampleUV >= 1.0f))  // 샘플링 방식이 무한대거리까지 하므로 희박하지만 벗어날 수 있음
                 continue;
 
-            const uint2 pixel = uint2(sampleUV * shadowCascade._mapSize);
-            GPUASSERT(all(pixel < shadowCascade._mapSize));
+            const uint2 pixel = uint2(sampleUV * DK_SHADOW_CASCADE_MAP_SIZE);
+            GPUASSERT(all(pixel < DK_SHADOW_CASCADE_MAP_SIZE));
             const float4 albedo = getTexture(shadowCascade._albedoIndex).Load(int3(pixel, 0));
             if (albedo.a <= 0.0f) 
                 continue;
@@ -79,7 +78,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
             //const float surfaceAreaJacobian = 1.0f / max(projectedCosine, FLOAT_EPSILON);
             // 원래 수식은 sunCosine과 surfaceAreaJacobian을 곱해야 하지만 sunDir은 captureForward와 180방향의 벡터이므로 cos값은 같아서 상쇄된다
 
-            const float3 q = reconstructCascadePosition(float3((float2(pixel) + 0.5f) / shadowCascade._mapSize, depth), shadowCascade);
+            const float3 q = reconstructCascadePosition(float3((float2(pixel) + 0.5f) / DK_SHADOW_CASCADE_MAP_SIZE, depth), shadowCascade);
             const float3 dir = p - q;
             const float distanceSQ = dot(dir, dir);
             GPUASSERT(distanceSQ > 0.0f);

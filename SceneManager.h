@@ -43,9 +43,6 @@ namespace DK
 		};
 		struct Ocean
 		{
-			static constexpr const float OCEAN_LENGTH = 512; // or 512
-			static constexpr const uint32 OCEAN_N = 512;	// or 512
-
 			Mesh _mesh;
 
 			float _heightScale = 750.f;

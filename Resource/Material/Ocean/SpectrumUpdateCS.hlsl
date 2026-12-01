@@ -9,14 +9,14 @@
 [numthreads(8,8,1)]
 void main(uint3 id : SV_DispatchThreadID)
 {
-    if (id.x >= _N || id.y >= _N || id.z != 0)
+    if (id.x >= DK_OCEAN_FFT_SIZE || id.y >= DK_OCEAN_FFT_SIZE || id.z != 0)
         return;
         
-    const int N = (int)_N;
+    const int N = (int)DK_OCEAN_FFT_SIZE;
     const int x = (int)id.x;
     const int y = (int)id.y;
 
-    const float2 k = float2((x - N / 2) * (2.0 * PI / _length), (y - N / 2) * (2.0 * PI / _length));
+    const float2 k = float2((x - N / 2) * (2.0 * PI / DK_OCEAN_TILE_LENGTH_METERS), (y - N / 2) * (2.0 * PI / DK_OCEAN_TILE_LENGTH_METERS));
     const float kLen = length(k);
 
     // 분산 관계 (Deep Water 모드)

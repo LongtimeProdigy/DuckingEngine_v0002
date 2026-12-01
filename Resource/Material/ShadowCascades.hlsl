@@ -33,8 +33,7 @@ float sampleCascadeSunVisibility(float3 uvw, ShadowCascade c)
     if (isInsideShadowCascade(uvw) == false)
         return 1.0f;
 
-    GPUASSERT(c._mapSize >= 1u);
-    const uint2 pixel = min(uint2(uvw.xy * c._mapSize), c._mapSize - 1u);
+    const uint2 pixel = min(uint2(uvw.xy * DK_SHADOW_CASCADE_MAP_SIZE), DK_SHADOW_CASCADE_MAP_SIZE - 1u);
     // 빈 텍셀은 역방향 깊이가 0이므로 깊이 비교에서 차폐 없음으로 판정된다.
     const float depth = getTexture(NonUniformResourceIndex(c._depthIndex)).Load(int3(pixel, 0)).x;
     GPUASSERT(_shadowBias >= 0.f);
@@ -47,8 +46,7 @@ float evaluateCascadeSunVisibility(float3 uvw, ShadowCascade c, bool filtered)
     if (filtered == false)
         return sampleCascadeSunVisibility(uvw, c);
 
-    GPUASSERT(c._mapSize >= 1u);
-    const float delta = 0.5f / float(c._mapSize);
+    const float delta = 0.5f / DK_SHADOW_CASCADE_MAP_SIZE;
     float visibility = 0.0f;
     [unroll]
     for (uint tap = 0u; tap < 4u; ++tap)
@@ -74,8 +72,7 @@ float evaluateCascadedSunVisibility(float3 cameraRelativePosition, bool filtered
 
         const float edge = min(min(uvw.x, 1.0f - uvw.x), min(uvw.y, 1.0f - uvw.y));     // 사각 맵의 네 변 중 가장 가까운 변까지의 거리입니다. 모서리나 변에서는 0, 맵 중앙에서는 0.5
         GPUASSERT(_shadowCascadeBlend >= 0.0f && _shadowCascadeBlend <= 0.5f);
-        GPUASSERT(c._mapSize >= 1.0f);
-        GPUASSERT(_shadowCascadeBlend >= (2.0f / float(c._mapSize)));                   // 가장자리에서 안쪽으로 어디까지 블렌딩할지 정합니다. 설정값이 작아도 최소 두 텍셀 폭을 확보
+        GPUASSERT(_shadowCascadeBlend >= (2.0f / DK_SHADOW_CASCADE_MAP_SIZE));          // 가장자리에서 안쪽으로 어디까지 블렌딩할지 정합니다. 설정값이 작아도 최소 두 텍셀 폭을 확보
         const float cascadeLevelWeight = smoothstep(0.0f, _shadowCascadeBlend, edge);   // 가장자리에서는 0, band 이상 안쪽에서는 1
         if (cascadeLevelWeight <= 0.0f)
             continue;

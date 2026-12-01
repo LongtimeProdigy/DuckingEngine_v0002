@@ -113,7 +113,11 @@ AtmosphereSegment evaluateAtmosphereInterval(float3 origin, float3 direction, fl
     const AtmosphereOpticalDepth sunOpticalDepth = atmosphereSunOpticalDepth(height, sunRadialProjection, sunLength, allowReference);
     result.limitReached = sunOpticalDepth.limitReached;
 
-    const float sunVisibility = useSurfaceShadowsForScattering() ? evaluateSurfaceSunVisibility(cameraRelativePosition, false) : 1.0f;
+#if ATMOSPHERE_PREVIEW_PASS
+    const float sunVisibility = _previewAtmosphereShadows != 0u ? evaluateSurfaceSunVisibility(cameraRelativePosition, false) : 1.0f;
+#else
+    const float sunVisibility = evaluateSurfaceSunVisibility(cameraRelativePosition, false);
+#endif
     const float3 intervalWeight = atmosphereIntervalWeight(opticalDepth);
     const float3 sunIrradiance = atmosphereSunIrradiance() * sunVisibility * exp(-atmosphereOpticalExtinction(sunOpticalDepth.value));
     float cloudSunTransmittance = 1.0f;

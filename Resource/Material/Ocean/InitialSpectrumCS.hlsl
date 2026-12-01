@@ -53,16 +53,16 @@ float Phillips(float2 k)
 [numthreads(8,8,1)]
 void main(uint3 id : SV_DispatchThreadID)
 {
-    if (id.x >= _N || id.y >= _N || id.z != 0)
+    if (id.x >= DK_OCEAN_FFT_SIZE || id.y >= DK_OCEAN_FFT_SIZE || id.z != 0)
         return;
 
     const int x = int(id.x);
     const int y = int(id.y);
 
     // 정수 좌표를 기반으로 주파수 k 계산
-    // _N/2를 빼주는 이유는 주파수 영역의 중심을 맞추기 위함
+    // FFT 크기의 절반을 빼서 주파수 영역의 원점을 중앙으로 옮긴다.
     // PI2 / _length를 곱하는 이유는 텍스처 중앙으로부터의 텍셀위치 k(또는 x, y)를 월드 길이의 주파수로 바꾸는 작업
-    const float2 k = float2((x - int(_N / 2)) * PI2 / _length, (y - int(_N / 2)) * PI2 / _length);
+    const float2 k = float2((x - int(DK_OCEAN_FFT_SIZE / 2)) * PI2 / DK_OCEAN_TILE_LENGTH_METERS, (y - int(DK_OCEAN_FFT_SIZE / 2)) * PI2 / DK_OCEAN_TILE_LENGTH_METERS);
 
     const float P = Phillips(k); // P값은 어떤 주파수 k가 여러 요인(wind 등)에 의해 계산된 통계적으로 가질 수 있는 평균적인 에너지 밀도
     const float2 gaussian = randGaussian(id.xy); // 무작위성 부여를 위하여 gaussian 생성

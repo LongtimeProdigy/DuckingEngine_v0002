@@ -163,7 +163,7 @@ namespace DK
 			const RenderTarget* target = pass._binding._target;
 			return hasGeometryOutputs(target) && target->_definition._size == Size::Fixed
 				&& target->_definition._depth._format == DXGI_FORMAT_D32_FLOAT_S8X24_UINT
-				&& target->_targets._width == target->_targets._height && pass._binding._store == RenderPassStoreAction::ShaderRead;
+				&& pass._binding._store == RenderPassStoreAction::ShaderRead;
 		};
 		const RenderTarget* gbuffer = _mainGeometryPass->_binding._target;
 		if (hasGeometryOutputs(gbuffer) == false || gbuffer->_definition._size != Size::Window || _oceanPass->_binding._target != gbuffer
@@ -171,14 +171,18 @@ namespace DK
 			|| _mainGeometryClearPass->_binding._target != gbuffer)
 			return false;
 
+		static_assert(DK_SHADOW_CASCADE_MAP_SIZE > 0u && DK_SHADOW_CASCADE_MAP_SIZE % (2u * SURFACE_BOUNCE_GRID) == 0u);
 		for (const RenderPassInstance* pass : _shadowCascadePasses)
 		{
 			if (isCapture(*pass) == false)
 				return false;
+
+			const RenderPassTargets& map = pass->_binding._target->_targets;
+			const bool matchingSize = map._width == DK_SHADOW_CASCADE_MAP_SIZE && map._height == DK_SHADOW_CASCADE_MAP_SIZE;
+			DK_ASSERT_LOG(matchingSize, "Shadow cascade target is %ux%u, expected %ux%u", map._width, map._height, DK_SHADOW_CASCADE_MAP_SIZE, DK_SHADOW_CASCADE_MAP_SIZE);
+			if (matchingSize == false)
+				return false;
 		}
-		const uint32 shadowCascadeMapSize = _shadowCascadePasses[DK_LAST_SHADOW_CASCADE_INDEX]->_binding._target->_targets._width;
-		if (shadowCascadeMapSize == 0u || shadowCascadeMapSize % (2u * SURFACE_BOUNCE_GRID) != 0u)
-			return false;
 
 		const RenderPass* postProcess[] = { _gbufferResolvePass, _atmospherePass, _bloomHorizontalPass, _bloomVerticalPass };
 		for (const RenderPass* pass : postProcess)
@@ -942,15 +946,13 @@ namespace DK
 			static float g = 9.81f;
 			const float windLength = windDir.length();
 			const float time = _sceneConstantBufferData._time;
-			const uint32 length = SceneManager::Ocean::OCEAN_LENGTH;
 			const float A = waveEnergy;
 			const float L = windLength * windLength / g;
-			const uint32 N = SceneManager::Ocean::OCEAN_N;
 
 			ITextureRef sourceTexture = ocean._ht[ocean._currentReadTextureIndex * kFrameCount];
 
 			OceanParams params(
-				time, g, windDir, ocean._heightScale, length, A, L, N,
+				time, g, windDir, ocean._heightScale, A, L,
 				ocean._h0[0]->getSRV(), ocean._h0[0]->getUAV(),
 				sourceTexture->getUAV(),
 				ocean._height[ocean._currentReadTextureIndex]->getSRV(), ocean._height[ocean._currentReadTextureIndex]->getUAV(),
@@ -1612,7 +1614,7 @@ namespace DK
         {
             const float extent = _shadowCascadeMaxExtent / float(1u << (DK_LAST_SHADOW_CASCADE_INDEX - cascadeIndex));
             const RenderPassTargets& map = _shadowCascadePasses[cascadeIndex]->_binding._target->_targets;
-            const float cell = 2.0f * extent / map._width;
+            const float cell = 2.0f * extent / DK_SHADOW_CASCADE_MAP_SIZE;
             const float snapRight = std::round(doublePrecisionDot(cameraPosition, right) / cell) * cell - doublePrecisionDot(cameraPosition, right);
             const float snapUp = std::round(doublePrecisionDot(cameraPosition, up) / cell) * cell - doublePrecisionDot(cameraPosition, up);
             const float snapForward = std::round(doublePrecisionDot(cameraPosition, directionalLightDir) / (depth / 16.0)) * (depth / 16.0) - doublePrecisionDot(cameraPosition, directionalLightDir);
@@ -1625,8 +1627,8 @@ namespace DK
 
 			// cascade constant buffer에 덮어 씌울 것이기 때문에 복사한다음 cascade로 upload 수행
             SceneConstantBuffer scene = _sceneConstantBufferData;
-            scene._resolution[0] = map._width;
-            scene._resolution[1] = map._height;
+            scene._resolution[0] = DK_SHADOW_CASCADE_MAP_SIZE;
+            scene._resolution[1] = DK_SHADOW_CASCADE_MAP_SIZE;
             scene._cameraWorldMatrixInv = float4x4(
 				right.x, up.x, directionalLightDir.x, 0,
 				right.y, up.y, directionalLightDir.y, 0,
@@ -1645,7 +1647,7 @@ namespace DK
                 { up.x, up.y, up.z, extent },
                 { directionalLightDir.x, directionalLightDir.y, directionalLightDir.z, depth },
                 { origin.x, origin.y, origin.z, 0.0f },
-                map._colors[0]._texture->getSRV(), map._colors[1]._texture->getSRV(), map._colors[2]._texture->getSRV(), map._depth._texture->getSRV(), map._width
+                map._colors[0]._texture->getSRV(), map._colors[1]._texture->getSRV(), map._colors[2]._texture->getSRV(), map._depth._texture->getSRV()
             };
         }
         _shadowCascadeConstantBuffer->upload(&shadowCascades);
@@ -2267,7 +2269,7 @@ namespace DK
 				{
 					renderModule.resourceBarrierTransition(ocean._h0[0], D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 					setConstantBuffer("OceanParams", ocean._initialSpectrumConstantBuffer);
-					renderModule.dispatch(ocean.OCEAN_N, ocean.OCEAN_N, 1);
+					renderModule.dispatch(DK_OCEAN_FFT_SIZE, DK_OCEAN_FFT_SIZE, 1);
 				}
 				endPipeline();
 
@@ -2281,23 +2283,22 @@ namespace DK
 				setConstantBuffer("OceanParams", ocean._initialSpectrumConstantBuffer);
 				renderModule.resourceBarrierTransition(sourceTexture, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 				renderModule.resourceBarrierTransition(targetTexture, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-				renderModule.dispatch(ocean.OCEAN_N, ocean.OCEAN_N, 1);
+				renderModule.dispatch(DK_OCEAN_FFT_SIZE, DK_OCEAN_FFT_SIZE, 1);
 			}
 			endPipeline();
 
 			renderModule.resourceBarrierTransition(sourceTexture, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-			const uint32 stages = static_cast<uint32>(log2(static_cast<float>(ocean.OCEAN_N)));
+			const uint32 stages = static_cast<uint32>(log2(static_cast<float>(DK_OCEAN_FFT_SIZE)));
 
 			startPipeline("FFTButterflyHorizontal");
 			{
-				setConstantBuffer("OceanParams", ocean._initialSpectrumConstantBuffer);
 				for (UINT stage = 0; stage < stages; ++stage)
 				{
 					setRootConstantParameter("_stage", stage);
 					setRootConstantParameter("_sourceSRV", sourceTexture->getSRV());
 					setRootConstantParameter("_targetUAV", targetTexture->getUAV());
 
-					renderModule.dispatch(ocean.OCEAN_N, ocean.OCEAN_N, 1);
+					renderModule.dispatch(DK_OCEAN_FFT_SIZE, DK_OCEAN_FFT_SIZE, 1);
 					renderModule.resourceBarrierTransition(sourceTexture, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 					renderModule.resourceBarrierTransition(targetTexture, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
 
@@ -2309,14 +2310,13 @@ namespace DK
 			endPipeline();
 			startPipeline("FFTButterflyVertical");
 			{
-				setConstantBuffer("OceanParams", ocean._initialSpectrumConstantBuffer);
 				for (UINT stage = 0; stage < stages; ++stage)
 				{
 					setRootConstantParameter("_stage", stage);
 					setRootConstantParameter("_sourceSRV", sourceTexture->getSRV());
 					setRootConstantParameter("_targetUAV", targetTexture->getUAV());
 
-					renderModule.dispatch(ocean.OCEAN_N, ocean.OCEAN_N, 1);
+						renderModule.dispatch(DK_OCEAN_FFT_SIZE, DK_OCEAN_FFT_SIZE, 1);
 					renderModule.resourceBarrierTransition(sourceTexture, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 					renderModule.resourceBarrierTransition(targetTexture, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
 
@@ -2334,7 +2334,7 @@ namespace DK
 			{
 				setRootConstantParameter("_sourceSRV", sourceTexture->getSRV());
 				setConstantBuffer("OceanParams", ocean._initialSpectrumConstantBuffer);
-				renderModule.dispatch(ocean.OCEAN_N, ocean.OCEAN_N, 1);
+				renderModule.dispatch(DK_OCEAN_FFT_SIZE, DK_OCEAN_FFT_SIZE, 1);
 			}
 			endPipeline();
 
@@ -2344,7 +2344,7 @@ namespace DK
 			{
 				setRootConstantParameter("_sourceSRV", sourceTexture->getSRV());
 				setConstantBuffer("OceanParams", ocean._initialSpectrumConstantBuffer);
-				renderModule.dispatch(ocean.OCEAN_N, ocean.OCEAN_N, 1);
+				renderModule.dispatch(DK_OCEAN_FFT_SIZE, DK_OCEAN_FFT_SIZE, 1);
 			}
 			endPipeline();
 

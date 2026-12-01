@@ -93,8 +93,8 @@ namespace DK
 	{
 		DKVector<float2> vertexArr;
 		DKVector<uint32> indexArr;
-		const uint32 cellCountPerSide = static_cast<uint32>(Ocean::OCEAN_LENGTH);
-		createGridMesh(cellCountPerSide, cellCountPerSide, static_cast<float>(Ocean::OCEAN_N) / Ocean::OCEAN_LENGTH, vertexArr, indexArr);
+		const uint32 cellCountPerSide = DK_OCEAN_TILE_LENGTH_METERS;
+		createGridMesh(cellCountPerSide, cellCountPerSide, static_cast<float>(DK_OCEAN_FFT_SIZE) / DK_OCEAN_TILE_LENGTH_METERS, vertexArr, indexArr);
 
 		IBufferRef vertexBuffer;
 		IBufferRef indexBuffer;
@@ -120,7 +120,7 @@ namespace DK
 				debugString.append(tempString.c_str());
 #endif
 				_ocean._h0[i] = DuckingEngine::getInstance().GetRenderModuleWritable().createTexture(
-					DK_DEBUG_NAME(debugString.c_str()), SceneManager::Ocean::OCEAN_N, SceneManager::Ocean::OCEAN_N, nullptr, 1,
+					DK_DEBUG_NAME(debugString.c_str()), DK_OCEAN_FFT_SIZE, DK_OCEAN_FFT_SIZE, nullptr, 1,
 					DXGI_FORMAT_R32G32B32A32_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
 					true, true);
 			}
@@ -133,7 +133,7 @@ namespace DK
 				debugString.append(tempString.c_str());
 #endif
 				_ocean._ht[i * kFrameCount] = DuckingEngine::getInstance().GetRenderModuleWritable().createTexture(
-					DK_DEBUG_NAME(debugString.c_str()), SceneManager::Ocean::OCEAN_N, SceneManager::Ocean::OCEAN_N, nullptr, 1,
+					DK_DEBUG_NAME(debugString.c_str()), DK_OCEAN_FFT_SIZE, DK_OCEAN_FFT_SIZE, nullptr, 1,
 					DXGI_FORMAT_R32G32B32A32_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
 					true, true);
 			}
@@ -146,7 +146,7 @@ namespace DK
 				debugString.append(tempString.c_str());
 #endif
 				_ocean._ht[i * kFrameCount + 1] = DuckingEngine::getInstance().GetRenderModuleWritable().createTexture(
-					DK_DEBUG_NAME(debugString.c_str()), SceneManager::Ocean::OCEAN_N, SceneManager::Ocean::OCEAN_N, nullptr, 1,
+					DK_DEBUG_NAME(debugString.c_str()), DK_OCEAN_FFT_SIZE, DK_OCEAN_FFT_SIZE, nullptr, 1,
 					DXGI_FORMAT_R32G32B32A32_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
 					true, true);
 			}
@@ -159,7 +159,7 @@ namespace DK
 				debugString.append(tempString.c_str());
 #endif
 				_ocean._height[i] = DuckingEngine::getInstance().GetRenderModuleWritable().createTexture(
-					DK_DEBUG_NAME(debugString.c_str()), SceneManager::Ocean::OCEAN_N, SceneManager::Ocean::OCEAN_N, nullptr, 1,
+					DK_DEBUG_NAME(debugString.c_str()), DK_OCEAN_FFT_SIZE, DK_OCEAN_FFT_SIZE, nullptr, 1,
 					DXGI_FORMAT_R32G32B32A32_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
 					true, true);
 			}
@@ -172,7 +172,7 @@ namespace DK
 				debugString.append(tempString.c_str());
 #endif
 				_ocean._normal[i] = DuckingEngine::getInstance().GetRenderModuleWritable().createTexture(
-					DK_DEBUG_NAME(debugString.c_str()), SceneManager::Ocean::OCEAN_N, SceneManager::Ocean::OCEAN_N, nullptr, 1,
+					DK_DEBUG_NAME(debugString.c_str()), DK_OCEAN_FFT_SIZE, DK_OCEAN_FFT_SIZE, nullptr, 1,
 					DXGI_FORMAT_R32G32B32A32_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
 					true, true);
 			}

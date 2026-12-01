@@ -23,10 +23,10 @@ void main(uint3 id : SV_DispatchThreadID)
 
     Texture2D<float4> HeightTexture = getTexture(_sourceSRV);
     // 주변 높이 샘플링 (경계면 처리를 위해 % 연산으로 타일링 지원)
-    float hL = HeightTexture[uint2((uv.x + _N - 1) % _N, uv.y)].x; // 왼쪽
-    float hR = HeightTexture[uint2((uv.x + 1) % _N, uv.y)].x;         // 오른쪽
-    float hD = HeightTexture[uint2(uv.x, (uv.y + _N - 1) % _N)].x; // 아래
-    float hU = HeightTexture[uint2(uv.x, (uv.y + 1) % _N)].x;         // 위
+    float hL = HeightTexture[uint2((uv.x + DK_OCEAN_FFT_SIZE - 1) % DK_OCEAN_FFT_SIZE, uv.y)].x; // 왼쪽
+    float hR = HeightTexture[uint2((uv.x + 1) % DK_OCEAN_FFT_SIZE, uv.y)].x;         // 오른쪽
+    float hD = HeightTexture[uint2(uv.x, (uv.y + DK_OCEAN_FFT_SIZE - 1) % DK_OCEAN_FFT_SIZE)].x; // 아래
+    float hU = HeightTexture[uint2(uv.x, (uv.y + 1) % DK_OCEAN_FFT_SIZE)].x;         // 위
 
     // 중앙 차분법으로 기울기 계산
     float3 normal;
