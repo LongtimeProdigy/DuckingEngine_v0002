@@ -8,7 +8,6 @@
 #define DK_SHADER_STRUCTURE_TYPES
 #include "SkinningLimits.h"
 #include "TerrainShared.h"
-#include "Atmosphere/AtmosphereLimits.h"
 #ifdef __cplusplus
 #include "../../MathTypes.h"
 #include "../../Ref.h"
@@ -48,6 +47,10 @@
 #define DK_SHADER_FLOAT3(name) float3 name
 #define DK_SHADER_FLOAT4(name) float4 name
 #endif
+#endif
+
+#if defined(__cplusplus) || defined(DK_SHADER_ATMOSPHERE)
+#include "Atmosphere/AtmosphereLimits.h"
 #endif
 
 #ifdef __cplusplus
@@ -92,19 +95,33 @@ struct AtmosphereAbsorptionLayer
 #endif
 #endif
 
-#if defined(__cplusplus) || defined(DK_SHADER_ATMOSPHERE)
-#ifndef DK_SHARED_SURFACE_SHADOW_CASCADE
-#define DK_SHARED_SURFACE_SHADOW_CASCADE
-struct SurfaceShadowCascade
+#if defined(__cplusplus) || defined(DK_SHADER_SHADOW_CASCADES)
+#ifndef DK_SHARED_SHADOW_CASCADES
+#define DK_SHARED_SHADOW_CASCADES
+#define DK_SHADOW_CASCADE_COUNT 4u
+#define DK_LAST_SHADOW_CASCADE_INDEX (DK_SHADOW_CASCADE_COUNT - 1u)
+
+struct ShadowCascade
 {
     DK_SHADER_FLOAT4(_right) DK_SHADER_DEFAULT({});
     DK_SHADER_FLOAT4(_up) DK_SHADER_DEFAULT({});
     DK_SHADER_FLOAT4(_forward) DK_SHADER_DEFAULT({});
     DK_SHADER_FLOAT4(_origin) DK_SHADER_DEFAULT({});
     DK_SHADER_UINT _albedoIndex DK_SHADER_DEFAULT(0);
+    DK_SHADER_UINT _normalIndex DK_SHADER_DEFAULT(0);
+    DK_SHADER_UINT _materialIndex DK_SHADER_DEFAULT(0);
     DK_SHADER_UINT _depthIndex DK_SHADER_DEFAULT(0);
-    DK_SHADER_UINT _mapSize DK_SHADER_DEFAULT(512);
-    DK_SHADER_UINT _padding DK_SHADER_DEFAULT(0);
+    DK_SHADER_UINT _mapSize DK_SHADER_DEFAULT(0);
+    DK_SHADER_UINT3(_padding) DK_SHADER_DEFAULT({});
+};
+
+DK_SHADER_CBUFFER(ShadowCascadeConstantBuffer, b4)
+{
+    DK_SHADER_UINT _shadowCascadesEnabled DK_SHADER_DEFAULT(0u);
+    float _shadowStrength DK_SHADER_DEFAULT(1.0f);
+    float _shadowBias DK_SHADER_DEFAULT(1.0f);
+    float _shadowCascadeBlend DK_SHADER_DEFAULT(0.1f);
+    ShadowCascade _shadowCascades[DK_SHADOW_CASCADE_COUNT];
 };
 #endif
 #endif
@@ -151,30 +168,14 @@ DK_SHADER_CBUFFER(AtmosphereConstantBuffer, b1)
     DK_SHADER_UINT _viewNodeBudget DK_SHADER_DEFAULT(256);
     DK_SHADER_UINT _opticalNodeBudget DK_SHADER_DEFAULT(128);
     AtmosphereAbsorptionLayer _absorptionLayers[DK_ATMOSPHERE_ABSORPTION_LAYER_COUNT];
-    DK_SHADER_FLOAT4(_surfaceRight) DK_SHADER_DEFAULT4(1, 0, 0, 2000); // xyz: world basis, w: half-width in metres.
-    DK_SHADER_FLOAT4(_surfaceUp) DK_SHADER_DEFAULT4(0, 0, 1, 2000);
-    DK_SHADER_FLOAT4(_surfaceForward) DK_SHADER_DEFAULT4(0, -1, 0, 8000); // w: total capture depth.
-    DK_SHADER_FLOAT4(_surfaceOrigin) DK_SHADER_DEFAULT4(0, 4000, 0, 0); // Light-view origin relative to the main camera.
-    DK_SHADER_UINT _surfaceAlbedoIndex DK_SHADER_DEFAULT(0);
-    DK_SHADER_UINT _surfaceNormalIndex DK_SHADER_DEFAULT(0);
-    DK_SHADER_UINT _surfaceMaterialIndex DK_SHADER_DEFAULT(0);
-    DK_SHADER_UINT _surfaceDepthIndex DK_SHADER_DEFAULT(0);
     DK_SHADER_UINT _surfaceBounceIndex DK_SHADER_DEFAULT(0);
-    DK_SHADER_UINT _surfaceMapEnabled DK_SHADER_DEFAULT(0);
-    DK_SHADER_UINT _surfaceMapSize DK_SHADER_DEFAULT(512);
-    float _surfaceShadowStrength DK_SHADER_DEFAULT(1.0f);
-    float _surfaceBounceStrength DK_SHADER_DEFAULT(1.0f);
-    float _surfaceBias DK_SHADER_DEFAULT(1.0f);
     DK_SHADER_UINT _surfaceBounceSamples DK_SHADER_DEFAULT(32);
-    float _surfacePadding DK_SHADER_DEFAULT(0);
+    float _surfaceBounceStrength DK_SHADER_DEFAULT(1.0f);
+    DK_SHADER_UINT _surfaceBouncePadding DK_SHADER_DEFAULT(0u);
     DK_SHADER_UINT _multipleScatteringLutIndex DK_SHADER_DEFAULT(0);
     float _multipleScatteringStrength DK_SHADER_DEFAULT(1.0f);
     DK_SHADER_UINT _multipleScatteringMaxOrder DK_SHADER_DEFAULT(4);
     float _multipleScatteringPadding DK_SHADER_DEFAULT(0);
-    SurfaceShadowCascade _shadowCascades[DK_ATMOSPHERE_SHADOW_CASCADE_COUNT];
-    DK_SHADER_UINT _shadowCascadeCount DK_SHADER_DEFAULT(DK_ATMOSPHERE_SHADOW_CASCADE_COUNT);
-    float _shadowCascadeBlend DK_SHADER_DEFAULT(0.1f);
-    DK_SHADER_FLOAT2(_shadowCascadePadding) DK_SHADER_DEFAULT({});
     // Eight intervals give one preview evaluation per production seed, without the refinement evaluations.
     DK_SHADER_UINT _previewViewIntervalCount DK_SHADER_DEFAULT(8u);
     DK_SHADER_UINT _previewAtmosphereShadows DK_SHADER_DEFAULT(0u);
@@ -507,15 +508,24 @@ struct GpuAssertRecord
     static_assert(offsetof(CloudConstantBuffer, _cloudNoiseIndex) == 40);
     static_assert(offsetof(SceneConstantBuffer, _cameraWorldMatrix) == 32);
     static_assert(sizeof(AtmosphereAbsorptionLayer) == 32, "Match HLSL absorption layer");
-    static_assert(sizeof(SurfaceShadowCascade) == 80, "Match HLSL cascade layout");
-    static_assert(sizeof(AtmosphereConstantBuffer) == 688, "Match the HLSL cbuffer layout");
-    static_assert(offsetof(AtmosphereConstantBuffer, _previewViewIntervalCount) == 672);
-    static_assert(offsetof(AtmosphereConstantBuffer, _previewAtmosphereShadows) == 676);
-    static_assert(offsetof(AtmosphereConstantBuffer, _previewSurfaceBounce) == 680);
-    static_assert(offsetof(AtmosphereConstantBuffer, _shadowCascades) == 336, "Match HLSL cascades");
-    static_assert(offsetof(AtmosphereConstantBuffer, _multipleScatteringLutIndex) == 320, "Match HLSL multiple-scattering controls");
+    static_assert(sizeof(ShadowCascade) == 96, "Match HLSL cascade layout");
+    static_assert(offsetof(ShadowCascade, _albedoIndex) == 64);
+    static_assert(offsetof(ShadowCascade, _normalIndex) == 68);
+    static_assert(offsetof(ShadowCascade, _materialIndex) == 72);
+    static_assert(offsetof(ShadowCascade, _depthIndex) == 76);
+    static_assert(offsetof(ShadowCascade, _mapSize) == 80);
+    static_assert(sizeof(ShadowCascadeConstantBuffer) == 400, "Match HLSL shadow cascade layout");
+    static_assert(offsetof(ShadowCascadeConstantBuffer, _shadowStrength) == 4);
+    static_assert(offsetof(ShadowCascadeConstantBuffer, _shadowBias) == 8);
+    static_assert(offsetof(ShadowCascadeConstantBuffer, _shadowCascadeBlend) == 12);
+    static_assert(offsetof(ShadowCascadeConstantBuffer, _shadowCascades) == 16);
+    static_assert(sizeof(AtmosphereConstantBuffer) == 256, "Match the HLSL cbuffer layout");
+    static_assert(offsetof(AtmosphereConstantBuffer, _previewViewIntervalCount) == 240);
+    static_assert(offsetof(AtmosphereConstantBuffer, _previewAtmosphereShadows) == 244);
+    static_assert(offsetof(AtmosphereConstantBuffer, _previewSurfaceBounce) == 248);
+    static_assert(offsetof(AtmosphereConstantBuffer, _multipleScatteringLutIndex) == 224, "Match HLSL multiple-scattering controls");
     static_assert(offsetof(AtmosphereConstantBuffer, _absorptionLayers) == 144, "Match HLSL absorption layers");
-    static_assert(offsetof(AtmosphereConstantBuffer, _surfaceRight) == 208, "Match HLSL surface capture");
+    static_assert(offsetof(AtmosphereConstantBuffer, _surfaceBounceIndex) == 208);
     static_assert(offsetof(AtmosphereConstantBuffer, _densityReferenceRadius) == 32, "Match HLSL density reference offset");
     static_assert(offsetof(AtmosphereConstantBuffer, _densityTransitionRadius) == 76, "Match HLSL transition offset");
     static_assert(offsetof(AtmosphereConstantBuffer, _rayleighScale) == 96, "Match scattering controls");

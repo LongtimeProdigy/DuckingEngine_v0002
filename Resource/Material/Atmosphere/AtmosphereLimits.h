@@ -2,7 +2,6 @@
 #define DK_ATMOSPHERE_LIMITS_H
 
 #define DK_ATMOSPHERE_ABSORPTION_LAYER_COUNT 2u
-#define DK_ATMOSPHERE_SHADOW_CASCADE_COUNT 4u
 // The bounce volume packs its X/Z grid into the texture's horizontal dimension.
 #define SURFACE_BOUNCE_GRID 16u
 // Match the bounce shader's sample budget and minimum cell size used by its integration.

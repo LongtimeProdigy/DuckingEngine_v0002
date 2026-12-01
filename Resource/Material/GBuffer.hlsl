@@ -6,7 +6,7 @@
 #include "Atmosphere/AtmosphereTransmittance.hlsl"
 #include "GBufferCommon.hlsl"
 #include "Atmosphere/AtmosphereSkyLighting.hlsl"
-#include "Atmosphere/AtmosphereSurfaceLighting.hlsl"
+#include "ShadowCascades.hlsl"
 #include "CommonMathConstant.hlsl"
 
 cbuffer GBufferConstants : register(b2)
@@ -35,26 +35,6 @@ float3 atmosphereSkyAmbient(float3 N, float3 V, float3 baseColor, float metallic
     const float3 R = reflect(-V, N);
     const float3 reflection = lerp(sampleSkyBand(_skyFilteredIndex, R, band0), sampleSkyBand(_skyFilteredIndex, R, band1), frac(level));    // 정반사 환경광
     return ((1.0f - F) * (1.0f - metallic) * baseColor * irradiance / PI + F * reflection) * saturate(ao) * _skyLightingStrength;
-}
-
-float atmosphereSurfaceSunVisibilityFiltered(float3 p, float3 normal)
-{
-    if (_surfaceMapEnabled == 0u || _surfaceShadowStrength <= 0.0f) 
-        return 1.0f;
-
-    if (_shadowCascadeCount > 0u)
-        return lerp(1.0f, atmosphereCascadedVisibility(p + normal * max(_surfaceBias, 0.0f), true), saturate(_surfaceShadowStrength));
-
-    const float3 uvw = atmosphereSurfaceCoordinates(p + normal * max(_surfaceBias, 0.0f));
-    const float delta = 0.5f / max(float(_surfaceMapSize), 1.0f);
-    float visibility = 0.0f;
-    [unroll]
-    for (uint i = 0u; i < 4u; ++i)
-    {
-        const float2 offset = float2((i & 1u) != 0u ? delta : -delta, (i & 2u) != 0u ? delta : -delta);
-        visibility += atmosphereSurfaceShadowTap(uvw + float3(offset, 0));
-    }
-    return lerp(1.0f, visibility * 0.25f, saturate(_surfaceShadowStrength));
 }
 
 float4 PSMain(VS_OUTPUT input) : SV_Target
@@ -105,7 +85,7 @@ float4 PSMain(VS_OUTPUT input) : SV_Target
     const float3 transmitted = (1 - F0) * diffuse * transmittedNoL;
     const float3 sunTransmittance = getSunTransmittance(cameraRelativePosition, L);
     const float3 lightFacingNormal = signedNoL >= 0.0f ? N : -N;
-    const float visibility = atmosphereSurfaceSunVisibilityFiltered(cameraRelativePosition, lightFacingNormal);
+    const float visibility = evaluateSurfaceSunVisibility(cameraRelativePosition + lightFacingNormal * max(_shadowBias, 0.0f), true);
     return float4(ambient + (reflected + transmitted) * atmosphereSunIrradiance() * sunTransmittance * visibility, 1);
 }
 #endif

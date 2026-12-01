@@ -1,20 +1,12 @@
 #define ATMOSPHERE_FORCE_LUT
 #include "Atmosphere/AtmosphereTransmittance.hlsl"
-#include "Atmosphere/AtmosphereSurfaceLighting.hlsl"
+#include "ShadowCascades.hlsl"
 #include "CommonMathConstant.hlsl"
 
 cbuffer SurfaceBounceOutputConstants : register(b2)
 {
     uint _surfaceBounceOutputUav;
 };
-
-// uvw를 카메라 포지션 + 월드 회전축 공간의 좌표로 변환
-// Capture coordinates use reversed depth, including the bounce volume's Z axis.
-float3 atmosphereSurfacePoint(float3 uvw)
-{
-    return _surfaceOrigin.xyz + _surfaceRight.xyz * ((2.0f * uvw.x - 1.0f) * _surfaceRight.w)
-        + _surfaceUp.xyz * ((1.0f - 2.0f * uvw.y) * _surfaceUp.w) + _surfaceForward.xyz * ((1.0f - uvw.z) * _surfaceForward.w);
-}
 
 // 3점 Gauss–Legendre 적분입니다. 임의로 고른 위치와 가중치가 아니라, 적은 샘플로 적분을 근사하도록 정해진 조합
 // 3점의 소멸계수를 더한 투과율을 반환
@@ -43,15 +35,16 @@ void CSMain(uint3 id : SV_DispatchThreadID)
 
     const uint3 cell = uint3(id.x % SURFACE_BOUNCE_GRID, id.y, id.x / SURFACE_BOUNCE_GRID);
     const float3 uvw = (float3(cell) + 0.5f) / SURFACE_BOUNCE_GRID;
-    const float3 p = atmosphereSurfacePoint(uvw);
-    const float3 sunDir = -normalize(_surfaceForward.xyz);  //const float angle = radians(_sunDegree); const float3 sunDir = float3(0, sin(angle), cos(angle));
+    const ShadowCascade shadowCascade = _shadowCascades[DK_LAST_SHADOW_CASCADE_INDEX];
+    const float3 p = reconstructCascadePosition(uvw, shadowCascade);
+    const float3 sunDir = -normalize(shadowCascade._forward.xyz);
     GPUASSERT(_surfaceBounceSamples <= SURFACE_BOUNCE_MAX_SAMPLES);
-    const float scale = 2.0f * max(_surfaceRight.w, _surfaceUp.w) / SURFACE_BOUNCE_GRID;    // 긴 축 기준 격자 셀 한 칸의 크기입니다.
+    const float scale = 2.0f * max(shadowCascade._right.w, shadowCascade._up.w) / SURFACE_BOUNCE_GRID;    // 긴 축 기준 격자 셀 한 칸의 크기입니다.
     GPUASSERT(scale >= SURFACE_BOUNCE_MIN_CELL_WORLD_SIZE);
-    GPUASSERT(_surfaceMapSize >= 1);
+    GPUASSERT(shadowCascade._mapSize >= 1u);
     // 캡처 평면에서 텍셀 하나가 차지하는 면적 : 캡처 전체 면적 = (가로 반폭 × 2) × (세로 반폭 × 2) -> 텍셀 하나 면적 = 캡처 전체 면적 / 텍셀 개수
     float3 bounce = 0.0f;
-    if (_surfaceMapEnabled != 0u)
+    if (_shadowCascadesEnabled != 0u)
     {
         [loop] 
         for (uint i = 0u; i < _surfaceBounceSamples; ++i)
@@ -62,31 +55,31 @@ void CSMain(uint3 id : SV_DispatchThreadID)
             const float phi = 2.0f * PI * radicalInverse(i);
             // u = r²/(scale²+r²)를 r에 대하여 푼 것. 가까울 수록 많이 멀수록 덜 샘플링하는 식 (단 최대가 제한은 없음)
             const float radius = scale * sqrt(u / (1.0f - u));
-            const float2 sampleUV = uvw.xy + float2(cos(phi), sin(phi)) * radius / (2.0f * float2(_surfaceRight.w, _surfaceUp.w));
+            const float2 sampleUV = uvw.xy + float2(cos(phi), sin(phi)) * radius / (2.0f * float2(shadowCascade._right.w, shadowCascade._up.w));
             if (any(sampleUV < 0.0f) || any(sampleUV >= 1.0f))  // 샘플링 방식이 무한대거리까지 하므로 희박하지만 벗어날 수 있음
                 continue;
 
-            GPUASSERT(all(uint2(sampleUV * _surfaceMapSize) <= _surfaceMapSize - 1u));  // 위 if에서 걸러졌어야함
-            const uint2 pixel = uint2(sampleUV * _surfaceMapSize);
-            const float4 albedo = getTexture(_surfaceAlbedoIndex).Load(int3(pixel, 0));
+            const uint2 pixel = uint2(sampleUV * shadowCascade._mapSize);
+            GPUASSERT(all(pixel < shadowCascade._mapSize));
+            const float4 albedo = getTexture(shadowCascade._albedoIndex).Load(int3(pixel, 0));
             if (albedo.a <= 0.0f) 
                 continue;
 
-            const float3 normalRaw = getTexture(_surfaceNormalIndex).Load(int3(pixel, 0)).xyz;
+            const float3 normalRaw = getTexture(shadowCascade._normalIndex).Load(int3(pixel, 0)).xyz;
             const float3 normal = normalRaw * rsqrt(max(dot(normalRaw, normalRaw), 1e-12f));
             if (dot(normal, sunDir) <= FLOAT_EPSILON)   // 직접 햇빛을 받아 확산 반사할 수 있는 표면만 조사
                 continue;
 
-            const float depth = getTexture(_surfaceDepthIndex).Load(int3(pixel, 0)).x;
-            const float metallic = saturate(getTexture(_surfaceMaterialIndex).Load(int3(pixel, 0)).x);
+            const float depth = getTexture(shadowCascade._depthIndex).Load(int3(pixel, 0)).x;
+            const float metallic = saturate(getTexture(shadowCascade._materialIndex).Load(int3(pixel, 0)).x);
 
             //const float sunCosine = saturate(dot(normal, sunDir));
-            //const float3 captureForward = normalize(_surfaceForward.xyz); // -sunDir;
+            //const float3 captureForward = normalize(shadowCascade._forward.xyz); // -sunDir;
             //const float projectedCosine = abs(dot(normal, captureForward));
             //const float surfaceAreaJacobian = 1.0f / max(projectedCosine, FLOAT_EPSILON);
             // 원래 수식은 sunCosine과 surfaceAreaJacobian을 곱해야 하지만 sunDir은 captureForward와 180방향의 벡터이므로 cos값은 같아서 상쇄된다
 
-            const float3 q = atmosphereSurfacePoint(float3((float2(pixel) + 0.5f) / _surfaceMapSize, depth));
+            const float3 q = reconstructCascadePosition(float3((float2(pixel) + 0.5f) / shadowCascade._mapSize, depth), shadowCascade);
             const float3 dir = p - q;
             const float distanceSQ = dot(dir, dir);
             GPUASSERT(distanceSQ > 0.0f);

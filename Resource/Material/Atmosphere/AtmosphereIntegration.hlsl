@@ -55,7 +55,10 @@ float3 atmosphereOpticalExtinction(float4 columns)
     return atmosphereRayleighScattering() * columns.x + atmosphereMieExtinction() * columns.y + atmosphereAbsorptionExtinction(0u) * columns.z + atmosphereAbsorptionExtinction(1u) * columns.w;
 }
 
-float atmosphereRayleighPhase(float mu) { return 3.0f / (16.0f * PI) * (1.0f + mu * mu); }
+float atmosphereRayleighPhase(float mu) 
+{ 
+    return 3.0f / (16.0f * PI) * (1.0f + mu * mu); 
+}
 float atmosphereMiePhase(float mu)
 {
     const float g = clamp(_mieAnisotropy, -0.95f, 0.95f);

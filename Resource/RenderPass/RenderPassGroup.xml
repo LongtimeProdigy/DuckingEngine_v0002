@@ -20,25 +20,25 @@
 		<RenderTarget Name="Bloom" Size="Window">
 			<Color Name="Color" Format="R32G32B32A32_FLOAT" SRV="True"/>
 		</RenderTarget>
-		<RenderTarget Name="SurfaceCapture" Width="512" Height="512">
+		<RenderTarget Name="ShadowCascade3" Width="512" Height="512">
 			<Color Name="Albedo" Format="R16G16B16A16_FLOAT" SRV="True"/>
 			<Color Name="Normal" Format="R16G16B16A16_FLOAT" SRV="True"/>
 			<Color Name="Material" Format="R16G16B16A16_FLOAT" SRV="True"/>
 			<Depth Format="D32_FLOAT_S8X24_UINT" SRV="True"/>
 		</RenderTarget>
-		<RenderTarget Name="NearShadow0" Width="512" Height="512">
+		<RenderTarget Name="ShadowCascade0" Width="512" Height="512">
 			<Color Name="Albedo" Format="R16G16B16A16_FLOAT" SRV="True"/>
 			<Color Name="Normal" Format="R16G16B16A16_FLOAT" SRV="True"/>
 			<Color Name="Material" Format="R16G16B16A16_FLOAT" SRV="True"/>
 			<Depth Format="D32_FLOAT_S8X24_UINT" SRV="True"/>
 		</RenderTarget>
-		<RenderTarget Name="NearShadow1" Width="512" Height="512">
+		<RenderTarget Name="ShadowCascade1" Width="512" Height="512">
 			<Color Name="Albedo" Format="R16G16B16A16_FLOAT" SRV="True"/>
 			<Color Name="Normal" Format="R16G16B16A16_FLOAT" SRV="True"/>
 			<Color Name="Material" Format="R16G16B16A16_FLOAT" SRV="True"/>
 			<Depth Format="D32_FLOAT_S8X24_UINT" SRV="True"/>
 		</RenderTarget>
-		<RenderTarget Name="NearShadow2" Width="512" Height="512">
+		<RenderTarget Name="ShadowCascade2" Width="512" Height="512">
 			<Color Name="Albedo" Format="R16G16B16A16_FLOAT" SRV="True"/>
 			<Color Name="Normal" Format="R16G16B16A16_FLOAT" SRV="True"/>
 			<Color Name="Material" Format="R16G16B16A16_FLOAT" SRV="True"/>
@@ -252,8 +252,8 @@
 	</RenderPass>
 
 	<RenderPassInstance Name="MainGeometryClearPass" Pass="MainRenderPass" Target="GBuffer" Load="Clear"/>
-	<RenderPassInstance Name="SurfaceCapturePass" Pass="MainRenderPass" Target="SurfaceCapture" Load="Clear" Store="ShaderRead"/>
-	<RenderPassInstance Name="NearShadowPass0" Pass="MainRenderPass" Target="NearShadow0" Load="Clear" Store="ShaderRead"/>
-	<RenderPassInstance Name="NearShadowPass1" Pass="MainRenderPass" Target="NearShadow1" Load="Clear" Store="ShaderRead"/>
-	<RenderPassInstance Name="NearShadowPass2" Pass="MainRenderPass" Target="NearShadow2" Load="Clear" Store="ShaderRead"/>
+	<RenderPassInstance Name="ShadowCascadePass3" Pass="MainRenderPass" Target="ShadowCascade3" Load="Clear" Store="ShaderRead"/>
+	<RenderPassInstance Name="ShadowCascadePass0" Pass="MainRenderPass" Target="ShadowCascade0" Load="Clear" Store="ShaderRead"/>
+	<RenderPassInstance Name="ShadowCascadePass1" Pass="MainRenderPass" Target="ShadowCascade1" Load="Clear" Store="ShaderRead"/>
+	<RenderPassInstance Name="ShadowCascadePass2" Pass="MainRenderPass" Target="ShadowCascade2" Load="Clear" Store="ShaderRead"/>
 </RenderPassGroup>

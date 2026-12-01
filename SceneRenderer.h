@@ -54,9 +54,10 @@ namespace DK
 		void updateAtmosphereTransmittanceLut();
         void updateAtmosphereSkyLighting();
         void updateAtmosphereMultipleScattering();
-        void prepareSurfaceCapture(const float3& cameraPosition);
+        void prepareShadowCascades(const float3& cameraPosition, const float3& directionalLightDir, bool shadowCascadesEnabled);
+        void renderShadowCascades(RenderModule& renderModule);
 #if defined(_DK_DEBUG_)
-		void validateSurfaceCaptureParameters() const;
+		void validateShadowCascadeParameters() const;
 #endif
         void updateSurfaceTransport();
         void drawSceneGeometry(RenderModule& renderModule, const IBufferRef& sceneConstants, const SceneConstantBuffer& sceneConstantsData, bool includeDebug);
@@ -81,7 +82,7 @@ namespace DK
 		RenderPass* _finalOutputPass = nullptr;
 		RenderPass* _mainGeometryPass = nullptr;
 		const RenderPassInstance* _mainGeometryClearPass = nullptr;
-		const RenderPassInstance* _shadowCascadePasses[DK_ATMOSPHERE_SHADOW_CASCADE_COUNT] = {};
+		const RenderPassInstance* _shadowCascadePasses[DK_SHADOW_CASCADE_COUNT] = {};
 
         // Debug
 #if defined(USE_IMGUI)
@@ -109,6 +110,8 @@ namespace DK
         AtmosphereConstantBuffer _atmosphereConstantBufferData;
         IBufferRef _atmosphereConstantBuffer = nullptr;
         AtmosphereConstantBuffer _cachedSkyParameters;              // refresh flag를 설정하기 위한 prev저장용일뿐임
+        uint32 _cachedSkyShadowCascadesEnabled = 0u;
+        float _cachedSkyShadowStrength = 0.0f;
         float _cachedSkyPosition[3] = { 0, 0, 0 };                  // refresh flag를 설정하기 위한 prev저장용일뿐임
         //// LUT
         AtmosphereConstantBuffer _cachedAtmosphereLutParameters;    // refresh flag를 설정하기 위한 prev저장용일뿐임
@@ -124,15 +127,18 @@ namespace DK
         uint32 _cachedMultipleMaxOrder = 0;
         ITextureRef _multipleScatteringLut[2] = { nullptr, nullptr };
 
-        // Shadow & Capture
+        // 그림자 캐스케이드
+        ShadowCascadeConstantBuffer _shadowCascadeConstantBufferData;
+        IBufferRef _shadowCascadeConstantBuffer = nullptr;
         //// Surface
         bool _surfaceTransportValid = false;
         uint64 _lastSurfaceTransportUpdate = 0;
         AtmosphereConstantBuffer _cachedSurfaceParameters;          // refresh flag를 설정하기 위한 prev저장용일뿐임
-        float _surfaceCaptureExtent = 2000.0f;
-        float _surfaceCaptureDepth = 8000.0f;
-        IBufferRef _shadowCascadeSceneConstantBuffers[DK_ATMOSPHERE_SHADOW_CASCADE_COUNT];
-        SceneConstantBuffer _shadowCascadeSceneConstantsData[DK_ATMOSPHERE_SHADOW_CASCADE_COUNT];
+        ShadowCascadeConstantBuffer _cachedShadowCascadeParameters;
+        float _shadowCascadeMaxExtent = 2000.0f;
+        float _shadowCascadeDepth = 8000.0f;
+        IBufferRef _shadowCascadeSceneConstantBuffers[DK_SHADOW_CASCADE_COUNT];
+        SceneConstantBuffer _shadowCascadeSceneConstantsData[DK_SHADOW_CASCADE_COUNT];
         uint32 _staticMeshDrawCount = 0;
         uint32 _staticMeshInstanceCount = 0;
         uint32 _staticMeshVisibleChunkCount = 0;

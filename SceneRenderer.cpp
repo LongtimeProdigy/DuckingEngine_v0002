@@ -24,8 +24,6 @@
 
 namespace DK
 {
-    static constexpr uint32 kSurfaceCaptureCascadeIndex = DK_ATMOSPHERE_SHADOW_CASCADE_COUNT - 1u;
-
     static bool atmosphereUsesSurfaceBounce(const AtmosphereConstantBuffer& atmosphere)
     {
         return atmosphere._surfaceBounceStrength > 0.0f && (atmosphere._atmosphereSamplingMode != ATMOSPHERE_PREVIEW || atmosphere._previewSurfaceBounce != 0u);
@@ -77,7 +75,6 @@ namespace DK
             DK_ASSERT_LOG(std::isfinite(_planetCentre[channel]), "Invalid _planetCentre[%u]=%g", channel, _planetCentre[channel]);
         }
         DK_ASSERT_LOG(_surfaceBounceSamples <= SURFACE_BOUNCE_MAX_SAMPLES, "Invalid _surfaceBounceSamples=%u, maximum=%u", _surfaceBounceSamples, SURFACE_BOUNCE_MAX_SAMPLES);
-        DK_ASSERT_LOG(_shadowCascadeCount <= DK_ATMOSPHERE_SHADOW_CASCADE_COUNT, "Invalid _shadowCascadeCount=%u", _shadowCascadeCount);
         for (uint32 index = 0; index < DK_COUNT_OF(_absorptionLayers); ++index)
             _absorptionLayers[index].validate(index);
     }
@@ -105,7 +102,7 @@ namespace DK
 #if defined(_DK_DEBUG_)
         _atmosphereConstantBufferData._atmosphereSamplingMode = ATMOSPHERE_PREVIEW;
         _atmosphereConstantBufferData.validate();
-        validateSurfaceCaptureParameters();
+        validateShadowCascadeParameters();
         _cloudConstantBufferData.validate();
 #endif
 		if (initialize_createRenderPass() == false)
@@ -134,9 +131,9 @@ namespace DK
 		_mainGeometryPass = renderModule.findRenderPass("MainRenderPass");
 		_mainGeometryClearPass = renderModule.findRenderPassInstance("MainGeometryClearPass");
 
-		const char* const shadowCascadePassNames[] = { "NearShadowPass0", "NearShadowPass1", "NearShadowPass2", "SurfaceCapturePass" };
-		static_assert(DK_COUNT_OF(shadowCascadePassNames) == DK_ATMOSPHERE_SHADOW_CASCADE_COUNT);
-		for (uint32 cascadeIndex = 0; cascadeIndex < DK_COUNT_OF(shadowCascadePassNames); ++cascadeIndex)
+		const char* const shadowCascadePassNames[] = { "ShadowCascadePass0", "ShadowCascadePass1", "ShadowCascadePass2", "ShadowCascadePass3" };
+		static_assert(DK_COUNT_OF(shadowCascadePassNames) == DK_SHADOW_CASCADE_COUNT);
+		for (uint32 cascadeIndex = 0; cascadeIndex < DK_SHADOW_CASCADE_COUNT; ++cascadeIndex)
 		{
 			_shadowCascadePasses[cascadeIndex] = renderModule.findRenderPassInstance(shadowCascadePassNames[cascadeIndex]);
 			if (_shadowCascadePasses[cascadeIndex] == nullptr)
@@ -179,7 +176,8 @@ namespace DK
 			if (isCapture(*pass) == false)
 				return false;
 		}
-		if (_shadowCascadePasses[kSurfaceCaptureCascadeIndex]->_binding._target->_targets._width % (2u * SURFACE_BOUNCE_GRID) != 0u)
+		const uint32 shadowCascadeMapSize = _shadowCascadePasses[DK_LAST_SHADOW_CASCADE_INDEX]->_binding._target->_targets._width;
+		if (shadowCascadeMapSize == 0u || shadowCascadeMapSize % (2u * SURFACE_BOUNCE_GRID) != 0u)
 			return false;
 
 		const RenderPass* postProcess[] = { _gbufferResolvePass, _atmospherePass, _bloomHorizontalPass, _bloomVerticalPass };
@@ -807,6 +805,10 @@ namespace DK
         if (_surfaceBounce == nullptr)
 			return false;
 
+		_shadowCascadeConstantBuffer = renderModule.createConstantBuffer(sizeof(ShadowCascadeConstantBuffer), DK_DEBUG_NAME(L"ShadowCascadeConstantBuffer"));
+		if (_shadowCascadeConstantBuffer == nullptr)
+			return false;
+
 		for (IBufferRef& sceneConstantBuffer : _shadowCascadeSceneConstantBuffers)
 		{
 			sceneConstantBuffer = renderModule.createConstantBuffer(sizeof(SceneConstantBuffer), DK_DEBUG_NAME(L"ShadowCascadeSceneConstants"));
@@ -815,17 +817,10 @@ namespace DK
 		}
 
 		AtmosphereConstantBuffer& surface = _atmosphereConstantBufferData;
-		const RenderPassTargets& capture = _shadowCascadePasses[kSurfaceCaptureCascadeIndex]->_binding._target->_targets;
-        DK_ASSERT_LOG(capture._width > 0 && capture._width == capture._height && capture._width % (2u * SURFACE_BOUNCE_GRID) == 0u, "Surface capture must be square and its side must be an even multiple of the bounce grid: %u x %u", capture._width, capture._height);
-		surface._surfaceMapSize = capture._width;
 		surface._transmittanceLutIndex = _atmosphereTransmittanceLut->getSRV();
         surface._multipleScatteringLutIndex = _multipleScatteringLut[0]->getSRV();
         surface._skyRadianceIndex = _skyRadiance->getSRV();
         surface._skyFilteredIndex = _skyFiltered->getSRV();
-        surface._surfaceAlbedoIndex = capture._colors[0]._texture->getSRV();
-        surface._surfaceNormalIndex = capture._colors[1]._texture->getSRV();
-        surface._surfaceMaterialIndex = capture._colors[2]._texture->getSRV();
-        surface._surfaceDepthIndex = capture._depth._texture->getSRV();
         surface._surfaceBounceIndex = _surfaceBounce->getSRV();
 
 		return true;
@@ -905,7 +900,10 @@ namespace DK
 			Camera::gMainCamera->getCameraProjectionMatrix(_sceneConstantBufferData._cameraProjectionMatrix);
 			_sceneConstantBuffer->upload(&_sceneConstantBufferData);
 
-			prepareSurfaceCapture(cameraPosition);
+			const float sunAngle = atmosphere._sunDegree * Math::kToRadian;
+			const float3 lightDirection(0, -Math::sin(sunAngle), -Math::cos(sunAngle));
+			const bool shadowCascadesEnabled = _renderLocalScene && (_shadowCascadeConstantBufferData._shadowStrength > 0.0f || atmosphereUsesSurfaceBounce(atmosphere));
+			prepareShadowCascades(cameraPosition, lightDirection, shadowCascadesEnabled);
 		}
 
 		{
@@ -1357,14 +1355,14 @@ namespace DK
 
                         if (ImGui::CollapsingHeader("Surface to atmosphere"))
                         {
-                            InspectorProperty("Sun shadow strength", [&] { ImGui::SliderFloat("##value", &atmosphere._surfaceShadowStrength, 0.0f, 1.0f); });
+                            InspectorProperty("Sun shadow strength", [&] { ImGui::SliderFloat("##value", &_shadowCascadeConstantBufferData._shadowStrength, 0.0f, 1.0f); });
                             InspectorProperty("Reflected light strength", [&] { ImGui::SliderFloat("##value", &atmosphere._surfaceBounceStrength, 0.0f, 2.0f); });
-                            InspectorProperty("Capture half-width (m)", [&] { ImGui::InputFloat("##value", &_surfaceCaptureExtent); });
-                            InspectorProperty("Capture depth (m)", [&] { ImGui::InputFloat("##value", &_surfaceCaptureDepth); });
-                            InspectorProperty("Shadow bias (m)", [&] { ImGui::InputFloat("##value", &atmosphere._surfaceBias); });
+                            InspectorProperty("Max cascade half-width (m)", [&] { ImGui::InputFloat("##value", &_shadowCascadeMaxExtent); });
+                            InspectorProperty("Cascade depth (m)", [&] { ImGui::InputFloat("##value", &_shadowCascadeDepth); });
+                            InspectorProperty("Shadow bias (m)", [&] { ImGui::InputFloat("##value", &_shadowCascadeConstantBufferData._shadowBias); });
                             InspectorProperty("Bounce samples", [&] { ImGui::SliderInt("##value", reinterpret_cast<int*>(&atmosphere._surfaceBounceSamples), 8, static_cast<int>(SURFACE_BOUNCE_MAX_SAMPLES)); });
 #if defined(_DK_DEBUG_)
-                            validateSurfaceCaptureParameters();
+                            validateShadowCascadeParameters();
                             atmosphere.validate();
 #endif
                             ImGui::TextWrapped("Four 512x512 shadow cascades (1/8, 1/4, 1/2, full half-width), with blended boundaries. The outer capture feeds the 16x16x16 bounce field.");
@@ -1577,31 +1575,26 @@ namespace DK
 #endif
 
 #if defined(_DK_DEBUG_)
-    void SceneRenderer::validateSurfaceCaptureParameters() const
+    void SceneRenderer::validateShadowCascadeParameters() const
     {
-        DK_ASSERT_LOG(std::isfinite(_surfaceCaptureExtent) && _surfaceCaptureExtent > 0.0f, "Invalid _surfaceCaptureExtent=%g", _surfaceCaptureExtent);
-        DK_ASSERT_LOG(std::isfinite(_surfaceCaptureDepth) && _surfaceCaptureDepth > 0.0f, "Invalid _surfaceCaptureDepth=%g", _surfaceCaptureDepth);
-        DK_ASSERT_LOG(2.0f * _surfaceCaptureExtent / SURFACE_BOUNCE_GRID >= SURFACE_BOUNCE_MIN_CELL_WORLD_SIZE, "Surface bounce cell is too small: _surfaceCaptureExtent=%g, grid=%u, minimum cell size=%g", _surfaceCaptureExtent, SURFACE_BOUNCE_GRID, SURFACE_BOUNCE_MIN_CELL_WORLD_SIZE);
-        DK_ASSERT_LOG(std::isfinite(_atmosphereConstantBufferData._surfaceBias) && _atmosphereConstantBufferData._surfaceBias >= 0.0f, "Invalid _surfaceBias=%g", _atmosphereConstantBufferData._surfaceBias);
+        DK_ASSERT_LOG(std::isfinite(_shadowCascadeMaxExtent) && _shadowCascadeMaxExtent > 0.0f, "Invalid _shadowCascadeMaxExtent=%g", _shadowCascadeMaxExtent);
+        DK_ASSERT_LOG(std::isfinite(_shadowCascadeDepth) && _shadowCascadeDepth > 0.0f, "Invalid _shadowCascadeDepth=%g", _shadowCascadeDepth);
+        DK_ASSERT_LOG(2.0f * _shadowCascadeMaxExtent / SURFACE_BOUNCE_GRID >= SURFACE_BOUNCE_MIN_CELL_WORLD_SIZE, "Surface bounce cell is too small: _shadowCascadeMaxExtent=%g, grid=%u, minimum cell size=%g", _shadowCascadeMaxExtent, SURFACE_BOUNCE_GRID, SURFACE_BOUNCE_MIN_CELL_WORLD_SIZE);
+        const ShadowCascadeConstantBuffer& shadowCascades = _shadowCascadeConstantBufferData;
+        DK_ASSERT_LOG(std::isfinite(shadowCascades._shadowBias) && shadowCascades._shadowBias >= 0.0f, "Invalid _shadowBias=%g", shadowCascades._shadowBias);
     }
 #endif
 
-    void SceneRenderer::prepareSurfaceCapture(const float3& cameraPosition)
+    void SceneRenderer::prepareShadowCascades(const float3& cameraPosition, const float3& directionalLightDir, bool shadowCascadesEnabled)
     {
-		AtmosphereConstantBuffer& atmosphereData = _atmosphereConstantBufferData;
+		ShadowCascadeConstantBuffer& shadowCascades = _shadowCascadeConstantBufferData;
 
-        DK_ASSERT_LOG(atmosphereData._surfaceMapSize > 0u && atmosphereData._surfaceMapSize % (2u * SURFACE_BOUNCE_GRID) == 0u, "Surface capture size must be an even multiple of the bounce grid");
-        DK_ASSERT_LOG(atmosphereData._surfaceMapSize == _shadowCascadePasses[kSurfaceCaptureCascadeIndex]->_binding._target->_targets._width, "Surface capture size does not match the texture");
 #if defined(_DK_DEBUG_)
-        validateSurfaceCaptureParameters();
+        validateShadowCascadeParameters();
 #endif
-        DK_ASSERT_LOG(atmosphereData._shadowCascadeCount <= DK_ATMOSPHERE_SHADOW_CASCADE_COUNT, "Invalid shadow cascade count");
+        shadowCascades._shadowCascadesEnabled = shadowCascadesEnabled ? 1u : 0u;
 
-        atmosphereData._surfaceMapEnabled = _renderLocalScene && (atmosphereData._surfaceShadowStrength > 0.0f || atmosphereUsesSurfaceBounce(atmosphereData)) ? 1u : 0u;
-
-        const float depth = _surfaceCaptureDepth;
-        const float directionalLightAngle = atmosphereData._sunDegree * Math::kToRadian;
-        const float3 directionalLightDir(0, -Math::sin(directionalLightAngle), -Math::cos(directionalLightAngle));
+        const float depth = _shadowCascadeDepth;
         const float3 hint = Math::abs(directionalLightDir.y) < 0.99f ? float3::Up : float3::Right;
 
 		float3 r3 = hint.cross(directionalLightDir);
@@ -1615,12 +1608,9 @@ namespace DK
         {
             return double(a.x) * b.x + double(a.y) * b.y + double(a.z) * b.z;
         };
-        for (uint32 cascadeIndex = 0; cascadeIndex < DK_COUNT_OF(_shadowCascadePasses); ++cascadeIndex)
+        for (uint32 cascadeIndex = 0; cascadeIndex < DK_SHADOW_CASCADE_COUNT; ++cascadeIndex)
         {
-            if (cascadeIndex >= atmosphereData._shadowCascadeCount && cascadeIndex != kSurfaceCaptureCascadeIndex)
-                continue;
-
-            const float extent = _surfaceCaptureExtent / float(1u << (kSurfaceCaptureCascadeIndex - cascadeIndex));
+            const float extent = _shadowCascadeMaxExtent / float(1u << (DK_LAST_SHADOW_CASCADE_INDEX - cascadeIndex));
             const RenderPassTargets& map = _shadowCascadePasses[cascadeIndex]->_binding._target->_targets;
             const float cell = 2.0f * extent / map._width;
             const float snapRight = std::round(doublePrecisionDot(cameraPosition, right) / cell) * cell - doublePrecisionDot(cameraPosition, right);
@@ -1650,48 +1640,49 @@ namespace DK
 			_shadowCascadeSceneConstantsData[cascadeIndex] = scene;
 			_shadowCascadeSceneConstantBuffers[cascadeIndex]->upload(&scene);
 
-            atmosphereData._shadowCascades[cascadeIndex] = {
+            shadowCascades._shadowCascades[cascadeIndex] = {
                 { right.x, right.y, right.z, extent },
                 { up.x, up.y, up.z, extent },
                 { directionalLightDir.x, directionalLightDir.y, directionalLightDir.z, depth },
                 { origin.x, origin.y, origin.z, 0.0f },
-                map._colors[0]._texture->getSRV(), map._depth._texture->getSRV(), map._width
+                map._colors[0]._texture->getSRV(), map._colors[1]._texture->getSRV(), map._colors[2]._texture->getSRV(), map._depth._texture->getSRV(), map._width
             };
         }
-
-        const SurfaceShadowCascade& surfaceCapture = atmosphereData._shadowCascades[kSurfaceCaptureCascadeIndex];
-        DK::memcpy(atmosphereData._surfaceRight, surfaceCapture._right, sizeof(atmosphereData._surfaceRight));
-        DK::memcpy(atmosphereData._surfaceUp, surfaceCapture._up, sizeof(atmosphereData._surfaceUp));
-        DK::memcpy(atmosphereData._surfaceForward, surfaceCapture._forward, sizeof(atmosphereData._surfaceForward));
-        DK::memcpy(atmosphereData._surfaceOrigin, surfaceCapture._origin, sizeof(atmosphereData._surfaceOrigin));
+        _shadowCascadeConstantBuffer->upload(&shadowCascades);
     }
+
+    void SceneRenderer::renderShadowCascades(RenderModule& renderModule)
+    {
+        const uint32 firstCascadeIndex = _shadowCascadeConstantBufferData._shadowStrength <= 0.0f ? DK_LAST_SHADOW_CASCADE_INDEX : 0u;
+		for (uint32 cascadeIndex = firstCascadeIndex; cascadeIndex < DK_SHADOW_CASCADE_COUNT; ++cascadeIndex)
+		{
+			startRenderPass(renderModule, *_shadowCascadePasses[cascadeIndex]);
+			drawSceneGeometry(renderModule, _shadowCascadeSceneConstantBuffers[cascadeIndex], _shadowCascadeSceneConstantsData[cascadeIndex], false);
+			endRenderPass();
+		}
+    }
+
     void SceneRenderer::updateSurfaceTransport()
     {
-        if (_atmosphereConstantBufferData._surfaceMapEnabled == false)
+        const ShadowCascadeConstantBuffer& shadowCascades = _shadowCascadeConstantBufferData;
+        if (shadowCascades._shadowCascadesEnabled == 0u)
         {
             _surfaceTransportValid = false;
             return;
         }
 
-        const AtmosphereConstantBuffer& surface = _atmosphereConstantBufferData;
+        const AtmosphereConstantBuffer& atmosphere = _atmosphereConstantBufferData;
         const uint64 now = GetTickCount64();
-        const bool changed = _surfaceTransportValid == false || memcmp(&surface, &_cachedSurfaceParameters, sizeof(surface)) != 0;
+        const bool changed = _surfaceTransportValid == false || memcmp(&atmosphere, &_cachedSurfaceParameters, sizeof(atmosphere)) != 0
+            || memcmp(&shadowCascades, &_cachedShadowCascadeParameters, sizeof(shadowCascades)) != 0;
         const bool updateBounce = changed || now - _lastSurfaceTransportUpdate >= 100u;
-        if (updateBounce == false && surface._surfaceShadowStrength <= 0.0f)
+        if (updateBounce == false && shadowCascades._shadowStrength <= 0.0f)
 			return;
 
         RenderModule& renderModule = DuckingEngine::getInstance().GetRenderModuleWritable();
-		for (uint32 cascadeIndex = 0; cascadeIndex < DK_COUNT_OF(_shadowCascadePasses); ++cascadeIndex)
-		{
-			if (cascadeIndex != kSurfaceCaptureCascadeIndex && (surface._surfaceShadowStrength <= 0.0f || cascadeIndex >= surface._shadowCascadeCount))
-				continue;
+        renderShadowCascades(renderModule);
 
-			startRenderPass(renderModule, *_shadowCascadePasses[cascadeIndex]);
-			drawSceneGeometry(renderModule, _shadowCascadeSceneConstantBuffers[cascadeIndex], _shadowCascadeSceneConstantsData[cascadeIndex], false);
-			endRenderPass();
-		}
-
-        if (updateBounce && atmosphereUsesSurfaceBounce(surface))
+        if (updateBounce && atmosphereUsesSurfaceBounce(atmosphere))
         {
             startRenderPass(renderModule, *_surfaceBouncePass);
 			{
@@ -1699,6 +1690,7 @@ namespace DK
 				{
 					renderModule.resourceBarrierTransition(_surfaceBounce, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 					setConstantBuffer("AtmosphereConstantBuffer", _atmosphereConstantBuffer);
+					setConstantBuffer("ShadowCascadeConstantBuffer", _shadowCascadeConstantBuffer);
 					setRootConstantParameter("_surfaceBounceOutputUav", _surfaceBounce->getUAV());
 					renderModule.dispatch(SURFACE_BOUNCE_GRID * SURFACE_BOUNCE_GRID, SURFACE_BOUNCE_GRID, 1u);
 					renderModule.resourceBarrierTransition(_surfaceBounce, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
@@ -1711,7 +1703,8 @@ namespace DK
 		if (updateBounce == false)
 			return;
 
-        _cachedSurfaceParameters = surface;
+        _cachedSurfaceParameters = atmosphere;
+        _cachedShadowCascadeParameters = shadowCascades;
         _lastSurfaceTransportUpdate = now;
         _surfaceTransportValid = true;
         _skyLightingValid = false; // Only invalidate when capture/bounce data were refreshed.
@@ -2189,10 +2182,11 @@ namespace DK
     {
         const AtmosphereConstantBuffer& p = _atmosphereConstantBufferData;
         const AtmosphereConstantBuffer& old = _cachedSkyParameters;
+        const ShadowCascadeConstantBuffer& shadowCascades = _shadowCascadeConstantBufferData;
         const float3 position = Camera::gMainCamera->get_worldTransform().get_translation();
         bool dirty = _skyLightingValid == false || p._multipleScatteringStrength != old._multipleScatteringStrength
-            || p._multipleScatteringMaxOrder != old._multipleScatteringMaxOrder || p._surfaceMapEnabled != old._surfaceMapEnabled
-            || p._surfaceShadowStrength != old._surfaceShadowStrength || p._surfaceBounceStrength != old._surfaceBounceStrength
+            || p._multipleScatteringMaxOrder != old._multipleScatteringMaxOrder || p._surfaceBounceStrength != old._surfaceBounceStrength
+            || shadowCascades._shadowCascadesEnabled != _cachedSkyShadowCascadesEnabled || shadowCascades._shadowStrength != _cachedSkyShadowStrength
             || p._atmosphereSamplingMode != old._atmosphereSamplingMode || p._previewAtmosphereShadows != old._previewAtmosphereShadows || p._previewSurfaceBounce != old._previewSurfaceBounce
             || p._sunDegree != old._sunDegree
             || p._sunIrradiance != old._sunIrradiance || p._mieAnisotropy != old._mieAnisotropy;
@@ -2209,6 +2203,7 @@ namespace DK
 			{
 				rm.resourceBarrierTransition(_skyRadiance, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 				setConstantBuffer("AtmosphereConstantBuffer", _atmosphereConstantBuffer);
+				setConstantBuffer("ShadowCascadeConstantBuffer", _shadowCascadeConstantBuffer);
 				setRootConstantParameter("_skyOutputUav", _skyRadiance->getUAV());
 				rm.dispatch(SKY_WIDTH, SKY_HEIGHT, 1);
 				rm.resourceBarrierTransition(_skyRadiance, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
@@ -2227,6 +2222,8 @@ namespace DK
         endRenderPass();
 
         _cachedSkyParameters = p;
+        _cachedSkyShadowCascadesEnabled = shadowCascades._shadowCascadesEnabled;
+        _cachedSkyShadowStrength = shadowCascades._shadowStrength;
         _cachedSkyPosition[0] = position.x; _cachedSkyPosition[1] = position.y; _cachedSkyPosition[2] = position.z;
         _skyLightingValid = true;
     }
@@ -2396,6 +2393,7 @@ namespace DK
 				setRootConstantParameter("_foliageTransmissionEnabled", foliageTransmissionEnabled);
 				setConstantBuffer("SceneConstantBuffer", _sceneConstantBuffer);
 				setConstantBuffer("AtmosphereConstantBuffer", _atmosphereConstantBuffer);
+				setConstantBuffer("ShadowCascadeConstantBuffer", _shadowCascadeConstantBuffer);
 				SceneManager::PostProcess& postProcess = DuckingEngine::getInstance().getSceneManagerWritable().getPostProcessWritable();
 				renderModule.setVertexBuffers(0, 1, postProcess._mesh._vertexBufferView.get());
 				renderModule.setIndexBuffer(postProcess._mesh._indexBufferView.get());
@@ -2416,6 +2414,7 @@ namespace DK
 				setRootConstantParameter("_sceneDepthIndex", gbuffer._depth._texture->getSRV());
 				setConstantBuffer("SceneConstantBuffer", _sceneConstantBuffer);
 				setConstantBuffer("AtmosphereConstantBuffer", _atmosphereConstantBuffer);
+				setConstantBuffer("ShadowCascadeConstantBuffer", _shadowCascadeConstantBuffer);
                 if (preview == false)
                     setConstantBuffer("CloudConstantBuffer", _cloudConstantBuffer);
 

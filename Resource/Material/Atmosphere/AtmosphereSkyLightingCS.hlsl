@@ -1,7 +1,7 @@
 #define ATMOSPHERE_FORCE_LUT
 #include "Atmosphere/AtmosphereTransmittance.hlsl"
 #include "Atmosphere/AtmosphereSkyLighting.hlsl"
-#include "Atmosphere/AtmosphereSurfaceLighting.hlsl"
+#include "Atmosphere/AtmosphereSurfaceBounce.hlsl"
 #include "Atmosphere/AtmosphereMultipleScattering.hlsl"
 
 // 하늘 광선 적분과 환경광 필터의 고정 품질 예산이다. 분할 위치와 가중치도 같은 개수를 사용한다.
@@ -61,10 +61,11 @@ void CSRadiance(uint3 id : SV_DispatchThreadID)
                 tau.z < FLOAT_EPSILON ? width * (1.0f - tau.z * 0.5f) : (1.0f - transmittance.z) / sigma.z);
 
             const float sunRadialProjection = atmosphereRadialProjection(cameraRelativePosition, sunDir, height);
+            const float sunVisibility = useSurfaceShadowsForScattering() ? evaluateSurfaceSunVisibility(cameraRelativePosition, false) : 1.0f;
             const float3 source = 
                 atmosphereSunIrradiance()                                   // 태양의 밝기
                 * getSunTransmittance(cameraRelativePosition, sunDir)       // 태양에서 p까지의 투과율
-                * atmosphereSurfaceSunVisibility(cameraRelativePosition)    // p에서 태양방향으로 가려지는정도 (0 or 1)
+                * sunVisibility                                            // 지오메트리에 의한 직접 태양광 가시도
                 * (betaR * density.x * phaseR + betaM * density.y * phaseM) // 위상함수 ... 여기까지가 direct
                 + atmosphereSurfaceBounce(cameraRelativePosition)           // 태양의 표면 반사광
                 * (betaR * density.x + betaM * density.y) / (4.0f * PI)     // SurfaceBounce는 방향별 정보가 없기 떄문에 등방성 위상함수를 사용(등방성 위상함수(4/PI))

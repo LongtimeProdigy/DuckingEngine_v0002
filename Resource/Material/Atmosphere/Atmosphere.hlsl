@@ -10,7 +10,7 @@
 #include "GridHash.hlsl"
 #include "Atmosphere/AtmosphereParameters.hlsl"
 #include "Atmosphere/AtmosphereTransmittance.hlsl"
-#include "Atmosphere/AtmosphereSurfaceLighting.hlsl"
+#include "Atmosphere/AtmosphereSurfaceBounce.hlsl"
 #include "Atmosphere/AtmosphereMultipleScattering.hlsl"
 #include "Atmosphere/CloudDensity.hlsl"
 
@@ -94,13 +94,13 @@ AtmosphereSegment evaluateAtmosphereInterval(float3 origin, float3 direction, fl
     const float height = atmosphereHeight(cameraRelativePosition);
     GPUASSERT(height <= (_atmosphereRadius - _densityReferenceRadius), float4(length(cameraRelativePosition), (start + end) * 0.5, 0, 0));
 
-    const float4 segmentDepth = atmosphereDensity(height) * segmentLength;
+    const float4 segmentDensity = atmosphereDensity(height) * segmentLength;
     const float cameraDistance = integrateClouds ? length(cameraRelativePosition) : 0.0f;
     const float pixelFootprint = 2.0f * getFOVTangent() * cameraDistance / float(_resolution.y);
     const float cloudVolumeFootprint = max(pixelFootprint, segmentLength);
     const float cloudWeatherFootprint = max(pixelFootprint, segmentLength * length(direction.xz));
     const float cloudDepth = integrateClouds ? cloudDensity(cameraRelativePosition, height, cloudVolumeFootprint, cloudWeatherFootprint) * _cloudExtinction * segmentLength : 0.0f;
-    const float3 opticalDepth = atmosphereOpticalExtinction(segmentDepth) + cloudDepth;
+    const float3 opticalDepth = atmosphereOpticalExtinction(segmentDensity) + cloudDepth;
 
     // 현재 높이의 시선 방향 투과율
     result.transmittance = exp(-opticalDepth);
@@ -113,7 +113,7 @@ AtmosphereSegment evaluateAtmosphereInterval(float3 origin, float3 direction, fl
     const AtmosphereOpticalDepth sunOpticalDepth = atmosphereSunOpticalDepth(height, sunRadialProjection, sunLength, allowReference);
     result.limitReached = sunOpticalDepth.limitReached;
 
-    const float sunVisibility = atmosphereSurfaceSunVisibility(cameraRelativePosition);
+    const float sunVisibility = useSurfaceShadowsForScattering() ? evaluateSurfaceSunVisibility(cameraRelativePosition, false) : 1.0f;
     const float3 intervalWeight = atmosphereIntervalWeight(opticalDepth);
     const float3 sunIrradiance = atmosphereSunIrradiance() * sunVisibility * exp(-atmosphereOpticalExtinction(sunOpticalDepth.value));
     float cloudSunTransmittance = 1.0f;
@@ -140,15 +140,15 @@ AtmosphereSegment evaluateAtmosphereInterval(float3 origin, float3 direction, fl
     const float3 betaR = atmosphereRayleighScattering();
     const float3 betaM = atmosphereMieExtinction();
     const float3 betaMScattering = atmosphereMieScattering();
-    result.inScattering += intervalWeight * sunIrradiance * cloudSunTransmittance * (betaR * phaseR * segmentDepth.x + betaMScattering * phaseM * segmentDepth.y);
+    result.inScattering += intervalWeight * sunIrradiance * cloudSunTransmittance * (betaR * phaseR * segmentDensity.x + betaMScattering * phaseM * segmentDensity.y);
 
     // 대기에서 이미 산란된 빛이 모든 방향에서 균일하게 들어온다고 근사한다.
     const float3 multipleIncident = atmosphereMultipleIncident(height, sunRadialProjection);
-    result.inScattering += intervalWeight * multipleIncident * (betaR * segmentDepth.x + betaMScattering * segmentDepth.y + cloudScatteringDepth);
+    result.inScattering += intervalWeight * multipleIncident * (betaR * segmentDensity.x + betaMScattering * segmentDensity.y + cloudScatteringDepth);
 
     // 지표에서 한 번 반사된 빛이 모든 방향에서 균일하게 들어온다고 근사한다.
     const float3 surfaceIncident = atmosphereSurfaceBounce(cameraRelativePosition);
-    result.inScattering += intervalWeight * surfaceIncident * (betaR * segmentDepth.x + betaMScattering * segmentDepth.y + cloudScatteringDepth) / (4.0f * PI);
+    result.inScattering += intervalWeight * surfaceIncident * (betaR * segmentDensity.x + betaMScattering * segmentDensity.y + cloudScatteringDepth) / (4.0f * PI);
     return result;
 }
 
@@ -169,8 +169,7 @@ AtmosphereSegment calculateAtmospherePreview(float3 rayOrigin, float3 rayDir, fl
     for (uint index = 0u; index < _previewViewIntervalCount; ++index)
     {
         const float u = float(index + 1u) * inverseIntervalCount;
-        const float uSquared = u * u;
-        // 광학적으로 두꺼운 긴 경로에서는 카메라 가까이에 고정된 수의 구간을 더 촘촘히 배치한다.
+        const float uSquared = u * u;   // 광학적으로 두꺼운 긴 경로에서는 카메라 가까이에 고정된 수의 구간을 더 촘촘히 배치한다.
         const float end = index + 1u == _previewViewIntervalCount ? rayLength : rayLength * uSquared * uSquared;
         result = composeAtmosphereIntervals(result, evaluateAtmosphereInterval(rayOrigin, rayDir, start, end, sunDir, phaseR, phaseM, false));
         if (all(result.transmittance < 1e-6f))
