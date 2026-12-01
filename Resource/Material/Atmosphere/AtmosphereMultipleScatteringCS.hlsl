@@ -16,21 +16,6 @@ cbuffer MultipleScatteringOutputConstants : register(b2)
     uint _multipleIteration;
 };
 
-// uv.y를 따라 행성 중심에서 _atmosphereRadius높이까지 _densityReferenceRadius기준으로 반환
-// 0~0.25까지는 반전되어서 transitoinHeightAtReference -> 0 높이까지 낮은 해상도로 반환
-// 0.25~1까지는 transitoinHeightAtReference -> atmosHeightAtReference까지 높은 해상도로 반환
-float atmosphereMultipleScatteringHeightAtReference(float v)
-{
-    if (v < 0.25f)
-    {
-        const float u = 1.0f - v * 4.0f;
-        return atmosphereTransitionHeight() - _densityTransitionRadius * u * u;
-    }
-    
-    const float u = (v - 0.25f) / 0.75f;
-    return atmosphereTransitionHeight() + (_atmosphereRadius - _densityTransitionRadius) * u * u;
-}
-
 // 전체 구면에 비교적 고르게 퍼진 32개의 단위 방향 벡터 중, i번째 방향을 반환하는 함수 (Fibonacci sphere 배치)
 float3 directionMultipleScattering(uint i)
 {
@@ -53,7 +38,13 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     // uv.x는 sunDirection을 담당 (방사방향 기준 0~180도 까지)
     // output은 전 방향 평균 입사 radiance
         
-    const float heightAtReference = atmosphereMultipleScatteringHeightAtReference(float(id.y) / (ATMOSPHERE_MULTIPLESCATTERING_HEIGHT - 1u));
+    // 전환 높이 양쪽을 제곱 간격으로 배치해 전환 경계에 샘플을 집중한다.
+    const float v = float(id.y) / (ATMOSPHERE_MULTIPLESCATTERING_HEIGHT - 1u);
+    const float coreHeightFraction = 1.0f - v * 4.0f;
+    const float outerHeightFraction = (v - 0.25f) / 0.75f;
+    const float heightAtReference = v < 0.25f
+        ? atmosphereTransitionHeight() - _densityTransitionRadius * coreHeightFraction * coreHeightFraction
+        : atmosphereTransitionHeight() + (_atmosphereRadius - _densityTransitionRadius) * outerHeightFraction * outerHeightFraction;
     GPUASSERT(_densityReferenceRadius > 0);
     GPUASSERT(_densityReferenceRadius + heightAtReference >= 0);
 
@@ -109,10 +100,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
             GPUASSERT(all(isfinite(sigma)) && all(sigma >= 0.0f));
             const float3 tau = sigma * width;                                   // width 구간의 opticalDepth
             const float3 transmittance = exp(-tau);                             // width 구간의 투과율 (구간 끝이 구간을 전부를 통과하여 start에 도달할 때 투과율)
-            const float3 weight = float3(                                       // start -> end를 지나오면서 누적되는 투과율 (구간 모든 점에서 빛이 발생되고 해당 빛들이 각 구간을 지나 start에 도달할때 전체 투과율)
-                tau.x < FLOAT_EPSILON ? width * (1.0f - 0.5f * tau.x) : (1.0f - transmittance.x) / sigma.x,
-                tau.y < FLOAT_EPSILON ? width * (1.0f - 0.5f * tau.y) : (1.0f - transmittance.y) / sigma.y,
-                tau.z < FLOAT_EPSILON ? width * (1.0f - 0.5f * tau.z) : (1.0f - transmittance.z) / sigma.z);
+            const float3 weight = integrateAtmosphereIntervalTransmittance(tau, sigma, transmittance, width);
             
             const float radialSun = clamp(height * sunDir.y + mid * dot(dir, sunDir), -(heightAtReference2 + _densityReferenceRadius), heightAtReference2 + _densityReferenceRadius); // 샘플 위치 Q = float3(0, height, 0) + mid * dir 를 태양 방향으로 투영한 값: dot(Q, sunDir)
             //GPUASSERT(abs(radialSun) <= heightAtReference2 + _densityReferenceRadius, float4(radialSun, heightAtReference2, _densityReferenceRadius, 0));

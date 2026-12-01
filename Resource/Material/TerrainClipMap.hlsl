@@ -4,10 +4,34 @@
 #include "Terrain.hlsl"
 #include "CommonRendering.hlsl"
 #include "GBufferCommon.hlsl"
+#include "GridHash.hlsl"
 
 #define DK_SHADER_TERRAIN_MESH
 #include "ShaderStructures.h"
 #undef DK_SHADER_TERRAIN_MESH
+
+cbuffer TerrainClipMap : register(b1)
+{
+    TextureParameter _diffuseTexture;
+    float _metallic;
+    float _roughness;
+    TextureParameter _soilDiffuseTexture;
+    TextureParameter _mossSurfaceTexture;
+    TextureParameter _soilSurfaceTexture;
+    TextureParameter _rockDiffuseTexture;
+    TextureParameter _rockSurfaceTexture;
+    TextureParameter _groundCoverageTexture;
+    float _groundColorNearDistance;
+    float _groundColorFarDistance;
+    float _groundCoverageOriginX;
+    float _groundCoverageOriginZ;
+    float _groundCoverageWidth;
+    float _groundCoverageDepth;
+    float _groundCoverageFadeMeters;
+    float _groundCoverageExteriorMeadow;
+    float _alpineRockStartWorldHeight;
+    float _alpineRockEndWorldHeight;
+}
 
 struct VS_INPUT
 {
@@ -24,7 +48,8 @@ struct VS_OUTPUT
 // X, Z는 AnchorX, Z기준의 상대위치이지만 AnchorY는 없기 때문에 y값은 world 기준의 y값이 나옵니다.
 float3 EvaluateSurfacePosition(float2 relativeXZ, uint level)
 {
-    return float3(relativeXZ.x, SampleTerrainHeightRelative(relativeXZ), relativeXZ.y);
+    const float height = _terrainBaseWorldHeight + _terrainWorldHeightRange * SampleTerrainStreamRelative(relativeXZ).x;
+    return float3(relativeXZ.x, height, relativeXZ.y);
 }
 
 // ClipMap Vertex를 Camera Anchored Local 위치이동 (SRT)
@@ -126,11 +151,6 @@ VS_OUTPUT VSMain(VS_INPUT input)
     return output;
 }
 
-float3 DecodeTerrainNormal(float2 normalXZ)
-{
-    return normalize(float3(normalXZ.x, sqrt(saturate(1.0f - dot(normalXZ, normalXZ))), normalXZ.y));
-}
-
 struct TerrainMaterialSample
 {
     float3 _albedo;
@@ -181,15 +201,28 @@ TerrainMaterialSample BlendTerrainMaterials(TerrainMaterialSample a, TerrainMate
     return result;
 }
 
+float TerrainNoise(float2 position)
+{
+    const int2 cell = int2(floor(position));
+    const float2 fraction = frac(position);
+    const float2 weight = fraction * fraction * (3.0f - 2.0f * fraction);
+    const float4 cornerValues = float4(
+        HashGridCell(cell) & 0xffffu,
+        HashGridCell(cell + int2(1, 0)) & 0xffffu,
+        HashGridCell(cell + int2(0, 1)) & 0xffffu,
+        HashGridCell(cell + int2(1, 1)) & 0xffffu) / 65535.0f;
+    return lerp(lerp(cornerValues.x, cornerValues.y, weight.x), lerp(cornerValues.z, cornerValues.w, weight.x), weight.y);
+}
+
 GBufferOutput EvaluateTerrainMaterial(float3 worldPosition, float3 terrainNormal)
 {
     const float2 worldXZ = worldPosition.xz;
     const float2 dx = ddx(worldXZ);
     const float2 dy = ddy(worldXZ);
-    const float macro = TerrainMacro(worldXZ);
+    const float macro = 0.68f * TerrainNoise(worldXZ / 52.0f + float2(9.7f, -3.4f)) + 0.32f * TerrainNoise(worldXZ / 13.0f);
     const float inclination = 1.0f - terrainNormal.y;
     const float wetness = (1.0f - smoothstep(1.5f, 22.0f, worldPosition.y)) * (1.0f - smoothstep(0.03f, 0.18f, inclination));
-    const float moss = TerrainMossCoverage(macro) * (1.0f - smoothstep(0.06f, 0.27f, inclination));
+    const float moss = lerp(0.12f, 0.88f, smoothstep(0.31f, 0.69f, macro)) * (1.0f - smoothstep(0.06f, 0.27f, inclination));
     const float mossWeight = saturate(moss + 0.22f * wetness);
     const float alpineRock = smoothstep(_alpineRockStartWorldHeight, _alpineRockEndWorldHeight, worldPosition.y);
     const float rockWeight = max(alpineRock, smoothstep(0.10f, 0.33f, inclination + (macro - 0.5f) * 0.10f));
@@ -245,7 +278,10 @@ GBufferOutput PSMain(VS_OUTPUT input)
 {
     float3 normal;
     if (_terrainStreamingEnabled)
-        normal = DecodeTerrainNormal(SampleTerrainStreamRelative(input.relativeXZ).yz);
+    {
+        const float2 normalXZ = SampleTerrainStreamRelative(input.relativeXZ).yz;
+        normal = normalize(float3(normalXZ.x, sqrt(saturate(1.0f - dot(normalXZ, normalXZ))), normalXZ.y));
+    }
     else
     {
         normal = safeNormal(cross(ddy(input.worldPosition), ddx(input.worldPosition)));

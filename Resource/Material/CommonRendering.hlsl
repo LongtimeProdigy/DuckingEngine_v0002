@@ -1,7 +1,7 @@
 #ifndef __DEFINE_COMMONRENDERING_HLSL__
 #define __DEFINE_COMMONRENDERING_HLSL__
 
-#include "CommonMath.hlsl"
+#include "CommonMathConstant.hlsl"
 
 #define DK_SHADER_SCENE
 #include "ShaderStructures.h"

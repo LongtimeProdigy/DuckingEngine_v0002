@@ -4,14 +4,12 @@
 #include "CommonMathConstant.hlsl"
 #include "Atmosphere/AtmosphereParameters.hlsl"
 
-float2 skyCoordinates(float3 direction)
-{
-    return float2(frac(atan2(direction.z, direction.x) / (2.0f * PI)), acos(clamp(direction.y, -1.0f, 1.0f)) / PI);
-}
 // Wrap longitude, clamp latitude, and never interpolate between atlas bands.
 float3 sampleSkyBand(uint textureIndex, float3 direction, uint band)
 {
-    const float2 grid = skyCoordinates(normalize(direction)) * float2(SKY_WIDTH, SKY_HEIGHT) - 0.5f;
+    const float3 unitDirection = normalize(direction);
+    const float2 uv = float2(frac(atan2(unitDirection.z, unitDirection.x) / (2.0f * PI)), acos(clamp(unitDirection.y, -1.0f, 1.0f)) / PI);
+    const float2 grid = uv * float2(SKY_WIDTH, SKY_HEIGHT) - 0.5f;
     const int2 p = int2(floor(grid));
     const float2 f = frac(grid);
     const int x0 = (p.x + int(SKY_WIDTH)) % int(SKY_WIDTH);

@@ -12,7 +12,10 @@
 #include "Atmosphere/AtmosphereTransmittance.hlsl"
 #include "Atmosphere/AtmosphereSurfaceBounce.hlsl"
 #include "Atmosphere/AtmosphereMultipleScattering.hlsl"
-#include "Atmosphere/CloudDensity.hlsl"
+
+#define DK_SHADER_CLOUD
+#include "ShaderStructures.h"
+#undef DK_SHADER_CLOUD
 
 cbuffer AtmosphereInputConstants : register(b2)
 {
@@ -69,69 +72,160 @@ AtmosphereSegment composeAtmosphereIntervals(AtmosphereSegment nearPart, Atmosph
     return result;
 }
 
+// 광선의 [0, rayEnd]에서 구름층 윗면 안쪽 구간을 구하고, 아랫면 안쪽 구간을 뺀다.
+// 한 구름층을 앞뒤로 통과할 때 .xy는 가까운 구간, .zw는 먼 구간의 시작·끝 거리(m)이다.
+// 거리는 origin 기준이며 시작과 끝이 같으면 빈 구간이다.
+float4 cloudRayIntervals(float3 origin, float3 direction, float rayEnd)
+{
+    const float2 outer = raySphere(_planetCentre, _densityReferenceRadius + _cloudTopHeight, origin, direction);
+    if (outer.y <= 0.0f || outer.x >= rayEnd)
+        return 0.0f;
+
+    const float end = min(outer.x + outer.y, rayEnd);
+    const float2 inner = raySphere(_planetCentre, _densityReferenceRadius + _cloudBaseHeight, origin, direction);
+    if (inner.y <= 0.0f || inner.x >= end)
+        return float4(outer.x, end, end, end);
+
+    GPUASSERT(outer.x <= inner.x);
+    return float4(outer.x, inner.x, min(inner.x + inner.y, end), end);
+}
+
+float cloudResolvedNoiseWeight(float footprint, float period, uint cellCount)
+{
+    // 샘플 범위가 노이즈 셀 크기의 절반부터 1.5배까지 커지는 동안 해당 주파수 대역을 줄인다.
+    return 1.0f - smoothstep(0.5f, 1.5f, footprint * cellCount / period);
+}
+
+float cloudDensity(float3 positionRelative, float height, float volumeFootprint, float weatherFootprint)
+{
+    const float heightRatio = (height - _cloudBaseHeight) / (_cloudTopHeight - _cloudBaseHeight);
+    if (heightRatio <= 0.0f || heightRatio >= 1.0f)
+        return 0.0f;
+
+    const float2 worldXZ = getViewPosition().xz + positionRelative.xz - _cloudWindSpeedXZ * _time;
+    const float3 weather = getTexture(_cloudWeatherIndex).SampleLevel(bilinearRepeatSampler, worldXZ / _cloudWeatherPeriod, 0.0f).rgb;
+    const float weatherWeight = cloudResolvedNoiseWeight(weatherFootprint, _cloudWeatherPeriod, DK_CLOUD_HIGH_FREQUENCY_CELL_COUNT);
+    const float weatherCoverage = lerp(weather.b, weather.r, weatherWeight);
+    const float coverage = saturate(weatherCoverage + (2.0f * _cloudCoverage - 1.0f));
+    if (coverage <= 0.0f)
+        return 0.0f;
+
+    // 층적운은 낮고 넓게 유지하고, 적운은 위쪽까지 밀도가 완만하게 줄어들도록 한다.
+    const float profile = smoothstep(0.0f, 0.12f, heightRatio) * (1.0f - smoothstep(lerp(0.36f, 0.64f, weather.y), lerp(0.64f, 1.0f, weather.y), heightRatio));
+    const float3 cloudPosition = float3(worldXZ.x, height - _cloudBaseHeight, worldXZ.y);
+    const Texture3D<float4> noise = getTexture3D(_cloudNoiseIndex);
+    const float shapeMean = lerp(DK_CLOUD_WORLEY_MEAN, 1.0f, DK_CLOUD_PERLIN_MEAN);
+    const float shapeWeight = cloudResolvedNoiseWeight(volumeFootprint, _cloudShapePeriod, DK_CLOUD_LOW_FREQUENCY_CELL_COUNT);
+    const float shapeDetailWeight = cloudResolvedNoiseWeight(volumeFootprint, _cloudShapePeriod, DK_CLOUD_HIGH_FREQUENCY_CELL_COUNT);
+    float shape = shapeMean;
+    if (shapeWeight > 0.0f)
+    {
+        const float2 shapeBands = noise.SampleLevel(bilinearRepeatSampler, cloudPosition / _cloudShapePeriod, 0.0f).rb;
+        shape = lerp(shapeMean, lerp(shapeBands.y, shapeBands.x, shapeDetailWeight), shapeWeight);
+    }
+    const float baseDensity = saturate((shape * profile - (1.0f - coverage)) / coverage);
+    if (baseDensity <= 0.0f)
+        return 0.0f;
+
+    const float erosionWeight = cloudResolvedNoiseWeight(volumeFootprint, _cloudDetailPeriod, DK_CLOUD_MID_FREQUENCY_CELL_COUNT);
+    float erosionNoise = DK_CLOUD_WORLEY_MEAN;
+    if (erosionWeight > 0.0f)
+    {
+        const float detailWeight = cloudResolvedNoiseWeight(volumeFootprint, _cloudDetailPeriod, DK_CLOUD_HIGH_FREQUENCY_CELL_COUNT);
+        const float2 erosionBands = noise.SampleLevel(bilinearRepeatSampler, cloudPosition / _cloudDetailPeriod, 0.0f).ga;
+        erosionNoise = lerp(erosionNoise, lerp(erosionBands.y, erosionBands.x, detailWeight), erosionWeight);
+    }
+    const float erosion = 0.25f * erosionNoise;
+    return saturate((baseDensity - erosion) / (1.0f - erosion));
+}
+
+float cloudSunOpticalDepth(float3 positionRelative, float3 sunDirection, float sunRayEnd, float volumeFootprint, float weatherFootprint)
+{
+    const float4 intervals = cloudRayIntervals(positionRelative, sunDirection, sunRayEnd);
+    // 샘플 수를 제한하고 제곱 간격으로 가까운 차폐를 더 촘촘히 샘플링한다.
+    static const uint sunStepCount = 8u;
+    const float horizontalDirectionLength = length(sunDirection.xz);
+    float columnDensity = 0.0f;
+    [unroll]
+    for (uint intervalIndex = 0; intervalIndex < 2; ++intervalIndex)
+    {
+        const float start = intervals[intervalIndex * 2];
+        const float lengthMetres = intervals[intervalIndex * 2 + 1] - start;
+        if (lengthMetres <= 0.0f)
+            continue;
+
+        [loop]
+        for (uint step = 0; step < sunStepCount; ++step)
+        {
+            const float u0 = float(step) / sunStepCount;
+            const float u1 = float(step + 1u) / sunStepCount;
+            const float t0 = lengthMetres * u0 * u0;
+            const float t1 = lengthMetres * u1 * u1;
+            const float3 p = positionRelative + sunDirection * (start + 0.5f * (t0 + t1));
+            const float sunStepLength = t1 - t0;
+            columnDensity += cloudDensity(p, atmosphereHeight(p), max(volumeFootprint, sunStepLength), max(weatherFootprint, sunStepLength * horizontalDirectionLength)) * sunStepLength;
+        }
+    }
+    return _cloudExtinction * columnDensity;
+}
+
 float cloudPhase(float mu, float anisotropy)
 {
     const float denominator = 1.0f + anisotropy * anisotropy - 2.0f * anisotropy * mu;
     return (1.0f - anisotropy * anisotropy) / (4.0f * PI * denominator * sqrt(denominator));
 }
 
-// Mean transmittance through a constant-extinction interval: integral_0^1 exp(-tau*u) du.
-// The series avoids cancellation at small optical depths, including vacuum.
-float3 atmosphereIntervalWeight(float3 tau)
-{
-    const float3 regular = (1.0f - exp(-tau)) / max(tau, 1e-30f);
-    const float3 series = 1.0f - 0.5f * tau + tau * tau / 6.0f;
-    return float3(tau.x < 1e-3f ? series.x : regular.x, tau.y < 1e-3f ? series.y : regular.y, tau.z < 1e-3f ? series.z : regular.z);
-}
-
-// origin에서 direction방향 + 각 샘플들의 sun방향의 transmittance를 모두 고려한 투과율 및 inScattering을 반환
+// origin, direction, start, end, offset으로 구한 한 점의 sun direct + multiple inscattering + surfpace inscattering과 투과율 구합니다.
 AtmosphereSegment evaluateAtmosphereInterval(float3 origin, float3 direction, float start, float end, float3 sunDir, float phaseR, float phaseM, bool allowReference = true, bool integrateClouds = false, float sampleOffset = 0.0f)
 {
     AtmosphereSegment result = atmosphereIdentity();
 
     const float segmentLength = end - start;
-    const float3 cameraRelativePosition = origin + direction * (0.5f * (start + end) + segmentLength * sampleOffset);
-    const float height = atmosphereHeight(cameraRelativePosition);
-    GPUASSERT(height <= (_atmosphereRadius - _densityReferenceRadius), float4(length(cameraRelativePosition), (start + end) * 0.5, 0, 0));
+    const float3 samplePoint = origin + direction * (0.5f * (start + end) + segmentLength * sampleOffset);
+    const float height = atmosphereHeight(samplePoint);
+    GPUASSERT(height <= (_atmosphereRadius - _densityReferenceRadius), float4(length(samplePoint), (start + end) * 0.5, 0, 0));
 
     const float4 segmentDensity = atmosphereDensity(height) * segmentLength;
-    const float cameraDistance = integrateClouds ? length(cameraRelativePosition) : 0.0f;
+    const float cameraDistance = integrateClouds ? length(samplePoint) : 0.0f;
     const float pixelFootprint = 2.0f * getFOVTangent() * cameraDistance / float(_resolution.y);
     const float cloudVolumeFootprint = max(pixelFootprint, segmentLength);
     const float cloudWeatherFootprint = max(pixelFootprint, segmentLength * length(direction.xz));
-    const float cloudDepth = integrateClouds ? cloudDensity(cameraRelativePosition, height, cloudVolumeFootprint, cloudWeatherFootprint) * _cloudExtinction * segmentLength : 0.0f;
+    const float cloudDepth = integrateClouds ? cloudDensity(samplePoint, height, cloudVolumeFootprint, cloudWeatherFootprint) * _cloudExtinction * segmentLength : 0.0f;
     const float3 opticalDepth = atmosphereOpticalExtinction(segmentDensity) + cloudDepth;
 
     // 현재 높이의 시선 방향 투과율
     result.transmittance = exp(-opticalDepth);
 
-    const float sunLength = raySphere(_planetCentre, _atmosphereRadius, cameraRelativePosition, sunDir).y;
+    const float sunLength = raySphere(_planetCentre, _atmosphereRadius, samplePoint, sunDir).y;
     if (sunLength <= 0.0f) 
         return result;
 
-    const float sunRadialProjection = atmosphereRadialProjection(cameraRelativePosition, sunDir, height);
+    const float sunRadialProjection = atmosphereRadialProjection(samplePoint, sunDir, height);
     const AtmosphereOpticalDepth sunOpticalDepth = atmosphereSunOpticalDepth(height, sunRadialProjection, sunLength, allowReference);
     result.limitReached = sunOpticalDepth.limitReached;
 
 #if ATMOSPHERE_PREVIEW_PASS
-    const float sunVisibility = _previewAtmosphereShadows != 0u ? evaluateSurfaceSunVisibility(cameraRelativePosition, false) : 1.0f;
+    const float sunVisibility = _previewAtmosphereShadows != 0u ? evaluateSurfaceSunVisibility(samplePoint, false) : 1.0f;
 #else
-    const float sunVisibility = evaluateSurfaceSunVisibility(cameraRelativePosition, false);
+    const float sunVisibility = evaluateSurfaceSunVisibility(samplePoint, false);
 #endif
-    const float3 intervalWeight = atmosphereIntervalWeight(opticalDepth);
+    // 구간의 평균 투과율은 광학 깊이가 작을 때 급수로 근사해 정밀도 손실을 줄인다.
+    const float3 regularWeight = (1.0f - exp(-opticalDepth)) / max(opticalDepth, 1e-30f);
+    const float3 seriesWeight = 1.0f - 0.5f * opticalDepth + opticalDepth * opticalDepth / 6.0f;
+    const float3 intervalWeight = float3(opticalDepth.x < 1e-3f ? seriesWeight.x : regularWeight.x, opticalDepth.y < 1e-3f ? seriesWeight.y : regularWeight.y, opticalDepth.z < 1e-3f ? seriesWeight.z : regularWeight.z);
     const float3 sunIrradiance = atmosphereSunIrradiance() * sunVisibility * exp(-atmosphereOpticalExtinction(sunOpticalDepth.value));
     float cloudSunTransmittance = 1.0f;
     const float cloudScatteringDepth = cloudDepth * _cloudScatteringAlbedo;
     if (cloudDepth > 0.0f && sunVisibility > 0.0f)
     {
-        const float2 planetHit = raySphere(_planetCentre, _densityReferenceRadius, cameraRelativePosition, sunDir);
+        const float2 planetHit = raySphere(_planetCentre, _densityReferenceRadius, samplePoint, sunDir);
         if (planetHit.y > 0.0f && planetHit.x < sunLength)
         {
             cloudSunTransmittance = 0.0f;
         }
         else
         {
-            const float cloudSunDepth = cloudSunOpticalDepth(cameraRelativePosition, sunDir, sunLength, cloudVolumeFootprint, cloudWeatherFootprint);
+            const float cloudSunDepth = cloudSunOpticalDepth(samplePoint, sunDir, sunLength, cloudVolumeFootprint, cloudWeatherFootprint);
             cloudSunTransmittance = exp(-cloudSunDepth);
             const float mu = clamp(dot(direction, sunDir), -1.0f, 1.0f);
             // 가중치가 낮고 넓은 위상 함수와 완화된 소광으로 고차 산란을 근사한다.
@@ -151,7 +245,7 @@ AtmosphereSegment evaluateAtmosphereInterval(float3 origin, float3 direction, fl
     result.inScattering += intervalWeight * multipleIncident * (betaR * segmentDensity.x + betaMScattering * segmentDensity.y + cloudScatteringDepth);
 
     // 지표에서 한 번 반사된 빛이 모든 방향에서 균일하게 들어온다고 근사한다.
-    const float3 surfaceIncident = atmosphereSurfaceBounce(cameraRelativePosition);
+    const float3 surfaceIncident = atmosphereSurfaceBounce(samplePoint);
     result.inScattering += intervalWeight * surfaceIncident * (betaR * segmentDensity.x + betaMScattering * segmentDensity.y + cloudScatteringDepth) / (4.0f * PI);
     return result;
 }
@@ -368,17 +462,6 @@ AtmosphereSegment calculateAtmosphereWithClouds(float3 atmosphereStart, float3 r
 }
 #endif
 
-float renderSun(const float3 rayDir, out float3 sunDir)
-{
-    const float sunDegree = radians(_sunDegree);
-    sunDir = float3(0, sin(sunDegree), cos(sunDegree));
-    // 작은 태양 원반 주변에서는 acos(dot) 대신 atan2를 사용해 각도 계산의 정밀도를 유지한다.
-    const float angle = atan2(length(cross(rayDir, sunDir)), dot(rayDir, sunDir));
-    const float pixelAngle = max(fwidth(angle), 1e-6f);
-    const float radius = radians(_sunAngularRadius);
-    return 1.0f - smoothstep(radius - pixelAngle * 0.5f, radius + pixelAngle * 0.5f, angle);
-}
-
 float4 PSMain(VS_OUTPUT input) : SV_TARGET
 {
     const float nearPlaneHalfHeightWS = _nearDistance * getFOVTangent();
@@ -397,10 +480,14 @@ float4 PSMain(VS_OUTPUT input) : SV_TARGET
     if (getTexture(_materialIndex).Load(uint3(input.uv * _resolution, 0)).z > 0.5f)
         return float4(originalCol.rgb, 0);
 
-    float3 sunDir = float3(0, -1, 0);
-    const float sunCoverage = renderSun(rayDir, sunDir);
+    const float3 sunDir = atmosphereSunDirection();
+    // 작은 태양 원반 주변에서는 acos(dot) 대신 atan2를 사용해 각도 계산의 정밀도를 유지한다.
+    const float sunAngle = atan2(length(cross(rayDir, sunDir)), dot(rayDir, sunDir));
+    const float pixelAngle = max(fwidth(sunAngle), 1e-6f);
+    const float sunAngularRadius = radians(_sunAngularRadius);
+    const float sunCoverage = 1.0f - smoothstep(sunAngularRadius - pixelAngle * 0.5f, sunAngularRadius + pixelAngle * 0.5f, sunAngle);
     // 휘도가 균일한 원반을 정면으로 보는 면의 조사량은 L * pi * sin(radius)^2이다.
-    const float sinRadius = sin(radians(_sunAngularRadius));
+    const float sinRadius = sin(sunAngularRadius);
     const float3 sunRadiance = atmosphereSunIrradiance() * _sunRadianceScale / max(PI * sinRadius * sinRadius, 1e-8f);
     
     const float depth = depthTexture.Load(uint3(input.uv * _resolution, 0)).x;

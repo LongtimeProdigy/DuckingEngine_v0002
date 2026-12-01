@@ -1,11 +1,17 @@
 #ifndef OCEAN_SPECTRUM_CS_HLSL
 #define OCEAN_SPECTRUM_CS_HLSL
 
-#include "CommonMath.hlsl"
+#include "CommonMathConstant.hlsl"
 #include "CommonTexture.hlsl"
 #include "Ocean/OceanCommon.hlsl"
 
 #define WindDependency (0.07)
+
+float2 oceanWaveVector(uint2 texel)
+{
+    const int2 centeredTexel = int2(texel) - int(DK_OCEAN_FFT_SIZE / 2u);
+    return float2(centeredTexel) * (PI2 / DK_OCEAN_TILE_LENGTH_METERS);
+}
 
 // 필립스 스펙트럼의 결과값 P(k)는 특정 파수(주파수) k를 가진 파동이 어느 정도의 에너지 밀도를 가지는지를 나타냅니다.
 float Phillips(float2 k)
@@ -56,16 +62,16 @@ void CSInitialize(uint3 id : SV_DispatchThreadID)
     if (id.x >= DK_OCEAN_FFT_SIZE || id.y >= DK_OCEAN_FFT_SIZE || id.z != 0)
         return;
 
-    const int x = int(id.x);
-    const int y = int(id.y);
-
-    // 정수 좌표를 기반으로 주파수 k 계산
-    // FFT 크기의 절반을 빼서 주파수 영역의 원점을 중앙으로 옮긴다.
-    // PI2 / DK_OCEAN_TILE_LENGTH_METERS를 곱하는 이유는 텍스처 중앙으로부터의 텍셀위치 k(또는 x, y)를 월드 길이의 주파수로 바꾸는 작업
-    const float2 k = float2((x - int(DK_OCEAN_FFT_SIZE / 2)) * PI2 / DK_OCEAN_TILE_LENGTH_METERS, (y - int(DK_OCEAN_FFT_SIZE / 2)) * PI2 / DK_OCEAN_TILE_LENGTH_METERS);
+    const float2 k = oceanWaveVector(id.xy);
 
     const float P = Phillips(k); // P값은 어떤 주파수 k가 여러 요인(wind 등)에 의해 계산된 통계적으로 가질 수 있는 평균적인 에너지 밀도
-    const float2 gaussian = randGaussian(id.xy); // 무작위성 부여를 위하여 gaussian 생성
+    const float2 seed = float2(id.xy);
+    const float2 hash = float2(dot(seed, float2(127.1, 311.7)), dot(seed, float2(269.5, 183.3)));
+    const float2 uniformRandom = max(float2(FLOAT_EPSILON, FLOAT_EPSILON), frac(sin(hash) * 43758.5453123));
+    // Box–Muller 변환으로 두 균등 난수를 파동의 초기 진폭에 사용할 정규 난수로 바꾼다.
+    const float gaussianRadius = sqrt(-2.0 * log(uniformRandom.x));
+    const float gaussianAngle = PI2 * uniformRandom.y;
+    const float2 gaussian = float2(gaussianRadius * cos(gaussianAngle), gaussianRadius * sin(gaussianAngle));
 
     // 최종 스펙트럼 값 계산
     /*  에너지(P)는 진폭(A)의 제곱에 비례하므로, 진폭을 얻기 위해 루트(sqrt)를 씌웁니다.
@@ -95,10 +101,7 @@ void CSUpdate(uint3 id : SV_DispatchThreadID)
         return;
 
     const int N = (int)DK_OCEAN_FFT_SIZE;
-    const int x = (int)id.x;
-    const int y = (int)id.y;
-
-    const float2 k = float2((x - N / 2) * (2.0 * PI / DK_OCEAN_TILE_LENGTH_METERS), (y - N / 2) * (2.0 * PI / DK_OCEAN_TILE_LENGTH_METERS));
+    const float2 k = oceanWaveVector(id.xy);
     const float kLen = length(k);
 
     // 분산 관계 (Deep Water 모드)

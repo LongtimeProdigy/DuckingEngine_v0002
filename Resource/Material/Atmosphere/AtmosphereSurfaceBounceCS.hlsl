@@ -8,6 +8,12 @@ cbuffer SurfaceBounceOutputConstants : register(b2)
     uint _surfaceBounceOutputUav;
 };
 
+float3 reconstructCascadePosition(float3 uvw, ShadowCascade c)
+{
+    return c._origin.xyz + c._right.xyz * ((2.0f * uvw.x - 1.0f) * c._right.w)
+        + c._up.xyz * ((1.0f - 2.0f * uvw.y) * c._up.w) + c._forward.xyz * ((1.0f - uvw.z) * c._forward.w);
+}
+
 // 3점 Gauss–Legendre 적분입니다. 임의로 고른 위치와 가중치가 아니라, 적은 샘플로 적분을 근사하도록 정해진 조합
 // 3점의 소멸계수를 더한 투과율을 반환
 float3 surfaceSegmentTransmission(float3 a, float3 b)

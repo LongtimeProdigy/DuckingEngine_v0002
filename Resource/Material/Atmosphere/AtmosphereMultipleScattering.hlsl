@@ -3,10 +3,12 @@
 
 #include "Atmosphere/AtmosphereTransmittance.hlsl"
 
-// atmosphereMultipleScatteringHeightAtReference의 역함수
-float2 atmosphereMultipleScatteringCoordinates(float heightAtReference, float mu)
+// index에 해당하는 다중 산란 LUT를 샘플링한다.
+// 결과는 heightAtReference에서 태양이 특정방향(mu에 내포)에 해당하는 단위 태양 irradiance를 기준으로 계산한 전 방향 평균 입사 radiance
+// 단위 태양(sunIntensity가 1)란 뜻으로 이 함수 밖에서 실제 _sunIntensity를 곱해서 사용
+float3 sampleAtmosphereMultipleScattering(uint index, float heightAtReference, float mu)
 {
-    // runtime에 sqrt가 사용되는거면 굳이 atmosphereMultipleScatteringHeightAtReference에서 가까운 거리를 촘촘하게 하는 제곱처리를 제거 고려하는것도?
+    // LUT 생성에서 제곱 간격으로 배치한 높이를 UV로 되돌린다.
     GPUASSERT(_densityTransitionRadius > 1e-6f);
     GPUASSERT(_atmosphereRadius - _densityTransitionRadius > 1e-6f);
     GPUASSERT(abs(mu) <= 1, float4(mu, 0, 0, 0));
@@ -14,15 +16,8 @@ float2 atmosphereMultipleScatteringCoordinates(float heightAtReference, float mu
     const float v = heightAtTransition < 0.0f
         ? 0.25f * (1.0f - sqrt(saturate(-heightAtTransition / _densityTransitionRadius)))
         : 0.25f + 0.75f * sqrt(saturate(heightAtTransition / (_atmosphereRadius - _densityTransitionRadius)));
-    return float2(0.5f * (mu + 1.0f), v);
-}
-
-// index에 해당하는 MultipleScattering Texture를 샘플링. 
-// 결과는 heightAtReference에서 태양이 특정방향(mu에 내포)에 해당하는 단위 태양 irradiance를 기준으로 계산한 전 방향 평균 입사 radiance
-// 단위 태양(sunIntensity가 1)란 뜻으로 이 함수 밖에서 실제 _sunIntensity를 곱해서 사용
-float3 sampleAtmosphereMultipleScattering(uint index, float heightAtReference, float mu)
-{
-    const float2 texel = atmosphereMultipleScatteringCoordinates(heightAtReference, mu) * float2(ATMOSPHERE_MULTIPLESCATTERING_WIDTH - 1u, ATMOSPHERE_MULTIPLESCATTERING_HEIGHT - 1u);
+    const float2 uv = float2(0.5f * (mu + 1.0f), v);
+    const float2 texel = uv * float2(ATMOSPHERE_MULTIPLESCATTERING_WIDTH - 1u, ATMOSPHERE_MULTIPLESCATTERING_HEIGHT - 1u);
     const uint2 p0 = uint2(texel);
     const uint2 p1 = min(p0 + 1u, uint2(ATMOSPHERE_MULTIPLESCATTERING_WIDTH - 1u, ATMOSPHERE_MULTIPLESCATTERING_HEIGHT - 1u));
     const float2 f = frac(texel);

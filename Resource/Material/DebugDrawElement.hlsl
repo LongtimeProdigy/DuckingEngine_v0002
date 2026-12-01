@@ -49,11 +49,6 @@ VS_OUTPUT VSMainSphere(VS_INPUT input, uint instanceID : SV_InstanceID)
 	return output;
 }
 
-GBufferOutput PSMainSphere(VS_OUTPUT input)
-{
-	return writeGBuffer(input.color.rgb, float3(0, 1, 0), 0, 1, 1);
-}
-
 VS_OUTPUT VSMainLine(VS_INPUT input, uint vertexID : SV_VertexID, uint instanceID : SV_InstanceID)
 {
 	VS_OUTPUT output;
@@ -67,7 +62,8 @@ VS_OUTPUT VSMainLine(VS_INPUT input, uint vertexID : SV_VertexID, uint instanceI
 
 	return output;
 }
-GBufferOutput PSMainLine(VS_OUTPUT input)
+
+GBufferOutput PSMain(VS_OUTPUT input)
 {
 	return writeGBuffer(input.color.rgb, float3(0, 1, 0), 0, 1, 1);
 }

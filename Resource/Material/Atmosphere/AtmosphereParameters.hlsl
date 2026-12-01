@@ -14,9 +14,10 @@ bool atmosphereUsesLut(bool allowReference = true)
     return allowReference == false || (_atmosphereSamplingMode != ATMOSPHERE_REFERENCE && _atmosphereSamplingMode != ATMOSPHERE_LIMIT_DEBUG);
 }
 
-bool useSurfaceShadowsForScattering()
+float3 atmosphereSunDirection()
 {
-    return _atmosphereSamplingMode != ATMOSPHERE_PREVIEW || _previewAtmosphereShadows != 0u;
+    const float angle = radians(_sunDegree);
+    return float3(0.0f, sin(angle), cos(angle));
 }
 
 // 태양 방향에 수직인 단위 면적이 받는 태양 원반 전체의 빛

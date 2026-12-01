@@ -7,11 +7,10 @@ cbuffer CloudNoiseOutputConstants : register(b2)
     uint _cloudWeatherUav;
 };
 
-uint3 cloudCellHash(int3 cell, uint count)
+float3 cloudCellRandom(int3 cell, uint count)
 {
-    // Power-of-two cell counts wrap integer lattice coordinates at the texture boundary.
     uint3 value = uint3(cell) & (count - 1u);
-    // PCG3D spatial hash of the wrapped lattice coordinate.
+    // 반복 경계에서 이어지도록 격자 좌표를 감싼 뒤 PCG3D 해시를 계산한다.
     value = value * 1664525u + 1013904223u;
     value.x += value.y * value.z;
     value.y += value.z * value.x;
@@ -20,14 +19,9 @@ uint3 cloudCellHash(int3 cell, uint count)
     value.x += value.y * value.z;
     value.y += value.z * value.x;
     value.z += value.x * value.y;
-    return value;
+    return float3(value >> 8u) * (1.0f / 16777216.0f);
 }
 
-// Convert the upper 24 hash bits to exactly representable values in [0, 1). 16777216.0f == 1000000b -> 0은 포함하되 1은 포함하지않음
-float3 cloudCellRandom(int3 cell, uint count)
-{
-    return float3(cloudCellHash(cell, count) >> 8u) * (1.0f / 16777216.0f);
-}
 // 3D 공간의 한 위치(uvw)에서 0~1 사이의 부드러운 노이즈 값 하나를 계산, count값이 클수록 패턴이 촘촘해짐
 float cloudPerlin(float3 uvw, uint count)
 {

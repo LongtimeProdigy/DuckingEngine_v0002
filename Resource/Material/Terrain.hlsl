@@ -59,20 +59,6 @@ bool ResolveTerrainSection(uint2 lod0SampleIndex, float2 fraction, out uint2 sec
     return false;
 }
 
-// 현재위치의 Section이 Valid한지 체크
-bool TerrainAvailableRelative(float2 relativeXZ)
-{
-    const float2 lod0SamplePosition = relativeXZ / _terrainSampleWorldSpacing;
-    const int2 lod0SampleRelativeIndex = int2(floor(lod0SamplePosition));
-    const int2 lod0SampleIndex = int2(_terrainCameraAnchorSampleX, _terrainCameraAnchorSampleZ) + lod0SampleRelativeIndex;
-    const int2 minimumSample = int2(_terrainMinimumSampleX, _terrainMinimumSampleZ);
-    if (any(lod0SampleIndex < minimumSample) || any(lod0SampleIndex > minimumSample + int2(_terrainCellCountX, _terrainCellCountZ)))
-        return false;
-
-    uint2 sectionIndex;
-    return ResolveTerrainSection(uint2(lod0SampleIndex - minimumSample), frac(lod0SamplePosition), sectionIndex);
-}
-
 // PageTable에서 Tile의 정보 조회 (x가 0이면 invalid함)
 // 성분	저장 값
 // x	Height 캐시 슬롯 인덱스 +1. 0이면 미로딩
@@ -185,20 +171,6 @@ float3 SampleTerrainStreamRelative(float2 relativeXZ)
     return result;
 }
 
-// 카메라 앵커 기준 상대 XZ 위치에서 지형의 높이를 읽는 함수
-float SampleTerrainHeightRelative(float2 relativeXZ)
-{
-    return _terrainBaseWorldHeight + _terrainWorldHeightRange * SampleTerrainStreamRelative(relativeXZ).x;
-}
-
-float SampleTerrainHeightAndSlopeRelative(float2 relativeXZ, out float2 slope)
-{
-    const float3 surface = SampleTerrainStreamRelative(relativeXZ);
-    const float normalY = sqrt(max(1.0f - dot(surface.yz, surface.yz), 1e-6f));
-    slope = -surface.yz / normalY;
-    return _terrainBaseWorldHeight + _terrainWorldHeightRange * surface.x;
-}
-
 float4 SampleTerrainMap(TextureParameter textureIndex, float2 mapUV)
 {
     Texture2D<float4> terrainMap = getTexture(textureIndex);
@@ -207,54 +179,6 @@ float4 SampleTerrainMap(TextureParameter textureIndex, float2 mapUV)
     const float2 halfTexel = 0.5f / float2(width, height);
     const float2 uv = clamp(mapUV, halfTexel, 1.0f - halfTexel);
     return terrainMap.SampleLevel(bilinearRepeatSampler, uv, 0.0f);
-}
-
-#include "GridHash.hlsl"
-
-cbuffer TerrainClipMap : register(b1)
-{
-    TextureParameter _diffuseTexture;
-    float _metallic;
-    float _roughness;
-    TextureParameter _soilDiffuseTexture;
-    TextureParameter _mossSurfaceTexture;
-    TextureParameter _soilSurfaceTexture;
-    TextureParameter _rockDiffuseTexture;
-    TextureParameter _rockSurfaceTexture;
-    TextureParameter _groundCoverageTexture;
-    float _groundColorNearDistance;
-    float _groundColorFarDistance;
-    float _groundCoverageOriginX;
-    float _groundCoverageOriginZ;
-    float _groundCoverageWidth;
-    float _groundCoverageDepth;
-    float _groundCoverageFadeMeters;
-    float _groundCoverageExteriorMeadow;
-    float _alpineRockStartWorldHeight;
-    float _alpineRockEndWorldHeight;
-}
-
-float TerrainNoise(float2 position)
-{
-    const int2 cell = int2(floor(position));
-    const float2 fraction = frac(position);
-    const float2 weight = fraction * fraction * (3.0f - 2.0f * fraction);
-    const float4 cornerValues = float4(
-        HashGridCell(cell) & 0xffffu,
-        HashGridCell(cell + int2(1, 0)) & 0xffffu,
-        HashGridCell(cell + int2(0, 1)) & 0xffffu,
-        HashGridCell(cell + int2(1, 1)) & 0xffffu) / 65535.0f;
-    return lerp(lerp(cornerValues.x, cornerValues.y, weight.x), lerp(cornerValues.z, cornerValues.w, weight.x), weight.y);
-}
-
-float TerrainMacro(float2 worldXZ)
-{
-    return 0.68f * TerrainNoise(worldXZ / 52.0f + float2(9.7f, -3.4f)) + 0.32f * TerrainNoise(worldXZ / 13.0f);
-}
-
-float TerrainMossCoverage(float macro)
-{
-    return lerp(0.12f, 0.88f, smoothstep(0.31f, 0.69f, macro));
 }
 
 #endif

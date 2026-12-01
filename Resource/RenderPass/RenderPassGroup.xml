@@ -149,14 +149,14 @@
 				<Element Type="float3">POSITION</Element>
 			</LayoutInfo>
 			<VertexShader Entry="VSMainSphere">Material\DebugDrawElement.hlsl</VertexShader>
-			<PixelShader Entry="PSMainSphere">Material\DebugDrawElement.hlsl</PixelShader>
+			<PixelShader Entry="PSMain">Material\DebugDrawElement.hlsl</PixelShader>
 		</Pipeline>
 		<Pipeline Name="LinePipeline" DebugOnly="True" PrimitiveTopologyType="Line" DepthEnable="False" FillMode="Solid" CullMode="None">
 			<LayoutInfo>
 				<Element Type="float3">POSITION</Element>
 			</LayoutInfo>
 			<VertexShader Entry="VSMainLine">Material\DebugDrawElement.hlsl</VertexShader>
-			<PixelShader Entry="PSMainLine">Material\DebugDrawElement.hlsl</PixelShader>
+			<PixelShader Entry="PSMain">Material\DebugDrawElement.hlsl</PixelShader>
 		</Pipeline>
 	</RenderPass>
 

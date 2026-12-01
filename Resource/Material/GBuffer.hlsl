@@ -56,8 +56,7 @@ float4 PSMain(VS_OUTPUT input) : SV_Target
     const float3 cameraRelativePosition = mul(float4(viewPosition, 0), _cameraWorldMatrix).xyz;
     const float3 N = safeNormal(nr.xyz);                        // 표면 바깥쪽을 향하는 법선
     const float3 V = safeNormal(-cameraRelativePosition);       // 표면→카메라
-    const float angle = radians(_sunDegree);
-    const float3 L = float3(0, sin(angle), cos(angle));         // 표면→태양
+    const float3 L = atmosphereSunDirection();                 // 표면→태양
     const float3 H = safeNormal(V + L);                         // V와 L 사이의 중간 방향
     const float signedNoL = dot(N, L);
     const float NoL = saturate(signedNoL);                      // 태양빛이 표면을 얼마나 정면으로 비추는지

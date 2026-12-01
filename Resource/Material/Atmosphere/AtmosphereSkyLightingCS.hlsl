@@ -33,8 +33,8 @@ void CSRadiance(uint3 id : SV_DispatchThreadID)
     const float2 hit = raySphere(_planetCentre, _atmosphereRadius, 0.0f, dir);
     const float3 betaR = atmosphereRayleighScattering();
     const float3 betaM = atmosphereMieScattering();
-    const float angle = radians(_sunDegree);
-    const float3 sunDir = float3(0, sin(angle), cos(angle));
+    const float3 sunDir = atmosphereSunDirection();
+    const bool useSurfaceShadows = _atmosphereSamplingMode != ATMOSPHERE_PREVIEW || _previewAtmosphereShadows != 0u;
     const float mu = dot(dir, sunDir);
     const float phaseR = atmosphereRayleighPhase(mu), phaseM = atmosphereMiePhase(mu);
     float3 T = 1.0f, radiance = 0.0f;
@@ -55,13 +55,10 @@ void CSRadiance(uint3 id : SV_DispatchThreadID)
             GPUASSERT(all(isfinite(sigma)) && all(sigma >= 0.0f));
             const float3 tau = sigma * width;
             const float3 transmittance = exp(-tau);
-            const float3 weight = float3(       // start -> end를 지나오면서 누적되는 투과율 (구간 모든 점에서 빛이 발생되고 해당 빛들이 각 구간을 지나 start에 도달할때 전체 투과율)
-                tau.x < FLOAT_EPSILON ? width * (1.0f - tau.x * 0.5f) : (1.0f - transmittance.x) / sigma.x,
-                tau.y < FLOAT_EPSILON ? width * (1.0f - tau.y * 0.5f) : (1.0f - transmittance.y) / sigma.y,
-                tau.z < FLOAT_EPSILON ? width * (1.0f - tau.z * 0.5f) : (1.0f - transmittance.z) / sigma.z);
+            const float3 weight = integrateAtmosphereIntervalTransmittance(tau, sigma, transmittance, width);
 
             const float sunRadialProjection = atmosphereRadialProjection(cameraRelativePosition, sunDir, height);
-            const float sunVisibility = useSurfaceShadowsForScattering() ? evaluateSurfaceSunVisibility(cameraRelativePosition, false) : 1.0f;
+            const float sunVisibility = useSurfaceShadows ? evaluateSurfaceSunVisibility(cameraRelativePosition, false) : 1.0f;
             const float3 source = 
                 atmosphereSunIrradiance()                                   // 태양의 밝기
                 * getSunTransmittance(cameraRelativePosition, sunDir)       // 태양에서 p까지의 투과율

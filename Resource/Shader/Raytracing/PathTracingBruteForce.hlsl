@@ -38,6 +38,38 @@ struct RayPayload
     float4 color;
 };
 
+float RandomValue(inout uint state)
+{
+    state *= (state + 195439) * (state + 124395) * (state + 845921);
+    return state / 4294967295.0;
+}
+
+float3 RandomHemisphereDirection(uniform bool useCos, float3 normal, inout uint state)
+{
+    float3 N = normalize(normal);
+
+    // N을 로컬 Z축으로 하는 직교 기저.
+    float s = 2.0 * step(0.0, N.z) - 1.0;       // s는 항상 -1 또는 +1이므로 N.z == 0에서도 안전합니다.
+    float a = -1.0 / (s + N.z);                 // s의 특성 때문에 a는 항상 양수
+    float b = N.x * N.y * a;
+    float3 T = float3(1.0 + s * N.x * N.x * a, s * b, -s * N.x);
+    float3 B = float3(b, s + N.y * N.y * a, -N.y);
+
+    // +Z가 법선인 반구 기준 샘플링
+    float u1 = RandomValue(state);
+    float u2 = RandomValue(state);
+    float sinPhi, cosPhi;
+    sincos(PI2 * u2, sinPhi, cosPhi);
+
+    float z = useCos ? sqrt(1.0 - u1) : u1;
+    float r = sqrt(max(0.0, 1.0 - z * z));
+    float x = (r * cosPhi);
+    float y = (r * sinPhi);
+
+    // 로컬 +Z를 표면 법선 N으로 변환합니다.
+    return x * T + y * B + z * N;
+}
+
 // ============================================================
 // Ray Generation
 // ============================================================

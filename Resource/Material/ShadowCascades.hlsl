@@ -21,12 +21,6 @@ float3 convertCascadeCoordinates(float3 cameraRelativePosition, ShadowCascade c)
     return float3(u, v, w);
 }
 
-float3 reconstructCascadePosition(float3 uvw, ShadowCascade c)
-{
-    return c._origin.xyz + c._right.xyz * ((2.0f * uvw.x - 1.0f) * c._right.w)
-        + c._up.xyz * ((1.0f - 2.0f * uvw.y) * c._up.w) + c._forward.xyz * ((1.0f - uvw.z) * c._forward.w);
-}
-
 // 샘플 위치의 역방향 깊이를 섀도 맵의 한 텍셀과 바이어스를 적용해 비교하고, 태양광이 가려지면 0, 보이면 1을 반환한다.
 float sampleCascadeSunVisibility(float3 uvw, ShadowCascade c)
 {

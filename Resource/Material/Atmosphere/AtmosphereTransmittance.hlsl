@@ -55,6 +55,15 @@ float3 atmosphereOpticalExtinction(float4 columns)
     return atmosphereRayleighScattering() * columns.x + atmosphereMieExtinction() * columns.y + atmosphereAbsorptionExtinction(0u) * columns.z + atmosphereAbsorptionExtinction(1u) * columns.w;
 }
 
+float3 integrateAtmosphereIntervalTransmittance(float3 opticalDepth, float3 extinction, float3 transmittance, float segmentLength)
+{
+    // 광학 깊이가 작으면 1 - 투과율에서 정밀도가 떨어지므로 급수 근사를 사용한다.
+    return float3(
+        opticalDepth.x < FLOAT_EPSILON ? segmentLength * (1.0f - 0.5f * opticalDepth.x) : (1.0f - transmittance.x) / extinction.x,
+        opticalDepth.y < FLOAT_EPSILON ? segmentLength * (1.0f - 0.5f * opticalDepth.y) : (1.0f - transmittance.y) / extinction.y,
+        opticalDepth.z < FLOAT_EPSILON ? segmentLength * (1.0f - 0.5f * opticalDepth.z) : (1.0f - transmittance.z) / extinction.z);
+}
+
 float atmosphereRayleighPhase(float mu)
 {
     return 3.0f / (16.0f * PI) * (1.0f + mu * mu);
@@ -109,6 +118,27 @@ float atmosphereHeightOnRay(float heightAtReference, float radialDot, float t)
     return numerator / max(radius + _densityReferenceRadius, 1e-10f);
 }
 
+// 흡수층 경계 구와 광선이 만나는 두 거리를 정밀도 손실을 줄여 계산한다.
+float2 atmosphereAbsorptionSphereHits(float heightAtReference, float radialDot, float radius)
+{
+    if (radius <= 0.0f)
+        return float2(1e30f, -1e30f);
+
+    GPUASSERT(_densityReferenceRadius >= 0);
+
+    const float height = _densityReferenceRadius + heightAtReference;
+    GPUASSERT(height - abs(radialDot) >= 0);
+    const float triangleHeight = sqrt((height - abs(radialDot)) * (height + abs(radialDot)));    // 파타고라스 정리
+    if (triangleHeight > radius)    // 흡수층 경계 구와 만나지 않음
+        return float2(1e30f, -1e30f);
+
+    GPUASSERT(radius - triangleHeight >= 0);
+    const float root = sqrt((radius - triangleHeight) * (radius + triangleHeight));
+    const float h = heightAtReference - (radius - _densityReferenceRadius); // height - radius지만 정밀도 문제로 이렇게 계산
+    const float c = h * (2.0f * radius + h);
+    return solveSphereIntersectionRoots(radialDot, c, root);
+}
+
 // 적분 구간 안에서 밀도 변화의 중요한 지점을 찾아, 분할할 위치 t를 반환
 float atmosphereSplitPoint(float heightAtReference, float radialDot, float startPos, float endPos)
 {
@@ -128,18 +158,13 @@ float atmosphereSplitPoint(float heightAtReference, float radialDot, float start
     if (det >= 0.0f)
     {
         // 2순위 : transitionRadius와 접점 near -> far 순서로 반환
-        const float root = sqrt(det);
-        const float q = -radialDot - (radialDot >= 0.0f ? root : -root);    // 정밀도 문제로 부호가 같은 것끼리 빼주기위함
-        const float t0 = q;
-        const float t1 = abs(q) > 1e-10f ? c / q : -radialDot;
-        const float nearT = min(t0, t1);
-        const float farT = max(t0, t1);
+        const float2 hits = solveSphereIntersectionRoots(radialDot, c, sqrt(det));
 
         // start부터 점진적으로 segment를 나누며 진행하기 때문에 near를 먼저 검사후 내보냄
-        if (nearT > startPos + margin && nearT < endPos - margin)   // near가 segment내에 있으면 반환
-            return nearT;
-        if (farT > startPos + margin && farT < endPos - margin)     // far가 segment내에 있으면 반환
-            return farT;
+        if (hits.x > startPos + margin && hits.x < endPos - margin)
+            return hits.x;
+        if (hits.y > startPos + margin && hits.y < endPos - margin)
+            return hits.y;
     }
 
     // 3순위 : absortionLayer 검사 후 접점 near -> far 순서로 반환
@@ -303,13 +328,9 @@ float atmosphereTopDistance(float heightAtReference, float radialDot)
     // abs(radialDot)은 기하적으로 보면 heightAtReference(점 p)에서 dir방향의 선분에 행성중심에서 수선을 발을 내려 만든 직각삼각형의 밑변 길이가 된다
     // 이때 root의 기하적 의미는 수선의 발을 내린 점에서 선분이 구에 접하는 두 점부터 수선의 발 점까지 거리이다.
     GPUASSERT(radialDot * radialDot - c >= 0);
-    const float root = sqrt(radialDot * radialDot - c);
-    // 근의 공식에 따르면 t1, t2는 각각 -radialDot ± √root 이지만 정밀도 문제로 q를 사용함
-    const float t1 = -radialDot - (radialDot >= 0.0f ? root : -root);   // 같은 부호끼리 더해 근을 더해 정밀도를 최소화 하기 위해 root선택
-    const float t2 = abs(t1) > 1e-10f ? c / t1 : -radialDot;            // t1값이 0에 가깝다는 건 height가 atmosphereRadius근처이므로 -radialDot이 길이가 된다.
-    const float t = max(t1, t2);    // rayDir방향으로 나가는 출구인 점을 찾기 때문에 무조건 양수를 찾아야합니다.
-    GPUASSERT(t >= 0);
-    return t;
+    const float exitDistance = solveSphereIntersectionRoots(radialDot, c, sqrt(radialDot * radialDot - c)).y;
+    GPUASSERT(exitDistance >= 0);
+    return exitDistance;
 }
 
 // heightAtReference에서 방사방향과 transtionRadius구의 접선이 이루는 각도 theta의 cos값을 반환
@@ -325,16 +346,6 @@ float atmosphereHorizonCosine(float heightAtReference)
     // 단, float 정밀도 때문에 heightAtCentre² - transitionRadius²를 heightAtTransition * (2 * transitionRadius + heightAtTransition)으로 계산한다
     // height가 항상 transitionRadius보다 위에 있기 때문에 맨 앞에 -를 곱해주어야함
     return -sqrt(heightAtTransition * (2.0f * _densityTransitionRadius + heightAtTransition)) / heightAtCentre;
-}
-
-// atmosphereLutParameters의 역함수
-float2 atmosphereLutCoordinates(float heightAtReference, float mu)
-{
-    const float horizon = atmosphereHorizonCosine(heightAtReference);
-    GPUASSERT(abs(horizon) < 1);    // horizon이 -1이면 0으로 나눗셈이 되므로 0도 예외해야함
-    const float s = mu >= horizon ? sqrt(saturate((mu - horizon) / (1.0f - horizon))) : -sqrt(saturate((horizon - mu) / (1.0f + horizon)));
-    GPUASSERT(_atmosphereRadius - _densityTransitionRadius > 0);    // 0이면 zero-divice이므로 예외해야함
-    return float2(0.5f * (s + 1.0f), sqrt(saturate((heightAtReference - atmosphereTransitionHeight()) / (_atmosphereRadius - _densityTransitionRadius))));
 }
 
 // heightAtReference에서 태양 방향으로 _atmosphereRadius까지의 ‘성분별 밀도 적분값’을 반환. LUT를 직접 사용하지만 LUT사용불가면 직접적분값을 반환
@@ -361,7 +372,13 @@ AtmosphereOpticalDepth atmosphereSunOpticalDepthOutsideTransitionRadius(float he
     GPUASSERT(isfinite(radius) && radius >= 1e-10f, float4(radius, heightAtReference, _densityReferenceRadius, radialDot));
     GPUASSERT(abs(radialDot) <= radius, float4(radialDot, _densityReferenceRadius, heightAtReference, radialDot / radius));
     const float mu = clamp(radialDot / radius, -1, 1); // radialDot은 radius * cos이므로, 정밀도 문제로 clamp처리
-    const float2 texel = atmosphereLutCoordinates(heightAtReference, mu) * float2(ATMOSPHERE_LUT_WIDTH - 1u, ATMOSPHERE_LUT_HEIGHT - 1u);
+    // LUT 생성 시 사용한 제곱 간격을 역변환한다.
+    const float horizon = atmosphereHorizonCosine(heightAtReference);
+    GPUASSERT(abs(horizon) < 1);    // horizon이 -1이면 0으로 나눗셈이 되므로 0도 예외해야함
+    const float s = mu >= horizon ? sqrt(saturate((mu - horizon) / (1.0f - horizon))) : -sqrt(saturate((horizon - mu) / (1.0f + horizon)));
+    GPUASSERT(_atmosphereRadius - _densityTransitionRadius > 0);    // 0이면 zero-divice이므로 예외해야함
+    const float2 uv = float2(0.5f * (s + 1.0f), sqrt(saturate((heightAtReference - atmosphereTransitionHeight()) / (_atmosphereRadius - _densityTransitionRadius))));
+    const float2 texel = uv * float2(ATMOSPHERE_LUT_WIDTH - 1u, ATMOSPHERE_LUT_HEIGHT - 1u);
     const uint2 p0 = uint2(texel);
     const uint2 p1 = min(p0 + 1u, uint2(ATMOSPHERE_LUT_WIDTH - 1u, ATMOSPHERE_LUT_HEIGHT - 1u));
     const float2 blend = frac(texel);
