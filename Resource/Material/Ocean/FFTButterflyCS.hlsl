@@ -2,7 +2,6 @@
 #define __DEFINE_FFTBUTTERFLY_HLSL__
 
 #include "CommonMath.hlsl"
-#include "CommonComplex.hlsl"
 #include "CommonTexture.hlsl"
 #include "Ocean/OceanCommon.hlsl"
 

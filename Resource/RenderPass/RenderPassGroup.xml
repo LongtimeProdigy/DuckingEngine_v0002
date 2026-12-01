@@ -59,10 +59,10 @@
 
 	<RenderPass Name="OceanRenderPass" Target="GBuffer" Load="Clear">
 		<ComputePipeline Name="InitialSpectrum">
-			<Shader Entry="main">Material/Ocean/InitialSpectrumCS.hlsl</Shader>
+			<Shader Entry="CSInitialize">Material/Ocean/OceanSpectrumCS.hlsl</Shader>
 		</ComputePipeline>
 		<ComputePipeline Name="UpdateSpectrum">
-			<Shader Entry="main">Material/Ocean/SpectrumUpdateCS.hlsl</Shader>
+			<Shader Entry="CSUpdate">Material/Ocean/OceanSpectrumCS.hlsl</Shader>
 		</ComputePipeline>
 		<ComputePipeline Name="FFTButterflyHorizontal">
 			<RootConstant Buffer="FFTCB"/>
@@ -73,12 +73,12 @@
 			<Shader Entry="mainVertical">Material/Ocean/FFTButterflyCS.hlsl</Shader>
 		</ComputePipeline>
 		<ComputePipeline Name="Finalize">
-			<RootConstant Buffer="FinalizeCB"/>
-			<Shader Entry="main">Material/Ocean/FinalizeCS.hlsl</Shader>
+			<RootConstant Buffer="OceanSurfaceInputConstants"/>
+			<Shader Entry="CSFinalizeHeight">Material/Ocean/OceanSurfaceCS.hlsl</Shader>
 		</ComputePipeline>
 		<ComputePipeline Name="ComputeOceanNormal">
-			<RootConstant Buffer="ComputeOceanNormalCB"/>
-			<Shader Entry="main">Material/Ocean/ComputeOceanNormal.hlsl</Shader>
+			<RootConstant Buffer="OceanSurfaceInputConstants"/>
+			<Shader Entry="CSComputeNormal">Material/Ocean/OceanSurfaceCS.hlsl</Shader>
 		</ComputePipeline>
 		<Pipeline Name="RenderOcean" PrimitiveTopologyType="Triangle" DepthEnable="True" FillMode="Solid" CullMode="Back">
 			<LayoutInfo>

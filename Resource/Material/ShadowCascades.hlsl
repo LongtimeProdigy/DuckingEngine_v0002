@@ -40,7 +40,7 @@ float sampleCascadeSunVisibility(float3 uvw, ShadowCascade c)
     GPUASSERT(c._forward.w >= 1e-6f);
     return (uvw.z >= (depth - _shadowBias / c._forward.w)) ? 1.0f : 0.0f;
 }
-
+// 그림자 가장자리를 부드럽게 처리하기 위한 필터링
 float evaluateCascadeSunVisibility(float3 uvw, ShadowCascade c, bool filtered)
 {
     if (filtered == false)
@@ -56,7 +56,6 @@ float evaluateCascadeSunVisibility(float3 uvw, ShadowCascade c, bool filtered)
     }
     return visibility * 0.25f;
 }
-
 // 해당 위치의 태양광 가시도를 작은 섀도 맵부터 구하고, 경계에서는 더 넓은 캐스케이드의 결과와 섞는다.
 float evaluateCascadedSunVisibility(float3 cameraRelativePosition, bool filtered)
 {

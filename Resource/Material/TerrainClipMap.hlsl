@@ -3,8 +3,11 @@
 
 #include "Terrain.hlsl"
 #include "CommonRendering.hlsl"
-#include "ClipmapCommon.hlsl"
 #include "GBufferCommon.hlsl"
+
+#define DK_SHADER_TERRAIN_MESH
+#include "ShaderStructures.h"
+#undef DK_SHADER_TERRAIN_MESH
 
 struct VS_INPUT
 {
