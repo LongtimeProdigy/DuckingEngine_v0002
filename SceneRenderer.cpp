@@ -913,8 +913,11 @@ namespace DK
 			relativeAtmosphere._planetCentre[1] = static_cast<float>(-dy);
 			relativeAtmosphere._planetCentre[2] = static_cast<float>(-dz);
 			_atmosphereConstantBuffer->upload(&relativeAtmosphere);
-			_cloudConstantBufferData._cloudShadowEnabled = atmosphere._sunIrradiance > 0.0f && _cloudConstantBufferData._cloudCoverage > 0.0f
+			const uint32 cloudShadowEnabled = _cloudConstantBufferData._cloudEnabled != 0u && atmosphere._sunIrradiance > 0.0f && _cloudConstantBufferData._cloudCoverage > 0.0f
 				&& atmosphere._atmosphereRadius - atmosphere._densityReferenceRadius > _cloudConstantBufferData._cloudBaseHeight ? 1u : 0u;
+			if (_cloudConstantBufferData._cloudShadowEnabled != cloudShadowEnabled)
+				_surfaceTransportValid = false;
+			_cloudConstantBufferData._cloudShadowEnabled = cloudShadowEnabled;
 #if defined(_DK_DEBUG_)
 			_cloudConstantBufferData.validate();
 #endif
@@ -1330,6 +1333,11 @@ namespace DK
 						}
                         if (ImGui::CollapsingHeader("Volumetric clouds"))
                         {
+                            InspectorProperty("Enabled", [&] {
+                                bool enabled = _cloudConstantBufferData._cloudEnabled != 0u;
+                                if (ImGui::Checkbox("##value", &enabled))
+                                    _cloudConstantBufferData._cloudEnabled = enabled ? 1u : 0u;
+                            });
                             InspectorProperty("Coverage", [&] { ImGui::SliderFloat("##value", &_cloudConstantBufferData._cloudCoverage, 0.0f, 1.0f); });
                             InspectorProperty("Wind XZ (m/s)", [&] { ImGui::DragFloat2("##value", _cloudConstantBufferData._cloudWindSpeedXZ, 0.1f, 0.0f, 0.0f, "%.1f"); });
                             const float3 cloudBase(atmosphere._planetCentre[0], atmosphere._planetCentre[1] + atmosphere._densityReferenceRadius + _cloudConstantBufferData._cloudBaseHeight, atmosphere._planetCentre[2]);
@@ -2041,7 +2049,7 @@ namespace DK
 
 	void SceneRenderer::updateCloudNoise(RenderModule& renderModule)
 	{
-		if (_cloudNoiseValid)
+		if (_cloudNoiseValid || _cloudConstantBufferData._cloudEnabled == 0u)
 			return;
 
 		startRenderPass(renderModule, *_cloudNoisePass);

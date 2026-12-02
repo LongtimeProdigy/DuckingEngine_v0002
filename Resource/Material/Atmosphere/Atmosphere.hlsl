@@ -278,7 +278,7 @@ AtmosphereSegment calculateCloudInterval(const AtmosphereRay ray, float2 interva
 AtmosphereSegment calculateAtmosphereWithClouds(const AtmosphereRay ray, float rayLength)
 {
     float4 cloudIntervals = 0.0f;
-    if (_cloudCoverage > 0.0f && rayLength > 0.0f)
+    if (_cloudEnabled != 0u && _cloudCoverage > 0.0f && rayLength > 0.0f)
     {
         const float2 planetHit = rayPlanetSphere(_densityReferenceRadius, ray._origin, ray._direction);
         const bool entersPlanet = planetHit.y > 0.0f && (planetHit.x > 0.0f || dot(ray._origin - _planetCentre, ray._direction) < 0.0f);

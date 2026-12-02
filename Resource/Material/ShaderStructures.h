@@ -201,7 +201,7 @@ DK_SHADER_CBUFFER(CloudConstantBuffer, b3)
     float _cloudScatteringAlbedo DK_SHADER_DEFAULT(0.999f); // Visible-light scattering dominates droplet absorption.
     DK_SHADER_UINT _cloudShadowIndex DK_SHADER_DEFAULT(0);
     DK_SHADER_UINT _cloudShadowEnabled DK_SHADER_DEFAULT(0);
-    DK_SHADER_UINT _cloudPadding0 DK_SHADER_DEFAULT(0);
+    DK_SHADER_UINT _cloudEnabled DK_SHADER_DEFAULT(1u);
     DK_SHADER_UINT _cloudPadding1 DK_SHADER_DEFAULT(0);
 
 #if defined(__cplusplus) && defined(_DK_DEBUG_)
@@ -505,6 +505,7 @@ struct GpuAssertRecord
     static_assert(offsetof(CloudConstantBuffer, _cloudNoiseIndex) == 40);
     static_assert(offsetof(CloudConstantBuffer, _cloudShadowIndex) == 48);
     static_assert(offsetof(CloudConstantBuffer, _cloudShadowEnabled) == 52);
+    static_assert(offsetof(CloudConstantBuffer, _cloudEnabled) == 56);
     static_assert(offsetof(SceneConstantBuffer, _cameraWorldMatrix) == 32);
     static_assert(sizeof(AtmosphereAbsorptionLayer) == 32, "Match HLSL absorption layer");
     static_assert(sizeof(ShadowCascade) == 80, "Match HLSL cascade layout");
