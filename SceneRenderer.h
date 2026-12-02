@@ -109,6 +109,12 @@ namespace DK
         bool _cloudNoiseValid = false;
 
         // Atmosphere
+        enum class AtmosphereQuality : uint32
+        {
+            Production = 0,
+            Low = 1
+        };
+        AtmosphereQuality _atmosphereQuality = AtmosphereQuality::Production;
         AtmosphereConstantBuffer _atmosphereConstantBufferData;
         IBufferRef _atmosphereConstantBuffer = nullptr;
         AtmosphereConstantBuffer _cachedSkyParameters;              // refresh flag를 설정하기 위한 prev저장용일뿐임

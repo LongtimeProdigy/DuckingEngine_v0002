@@ -158,6 +158,23 @@ AtmosphereSegment calculateAtmosphere(AtmosphereRay ray, float2 interval)
 
     ray._origin += ray._direction * interval.x;
 
+#if ATMOSPHERE_LOW_QUALITY
+    // 저사양에서 맑은 대기 구간당 중점 평가를 8회로 제한하고 시작점 부근에 샘플을 집중한다.
+    const uint intervalCount = 8u;
+    float start = 0.0f;
+    [loop]
+    for (uint index = 0u; index < intervalCount; ++index)
+    {
+        const float u = float(index + 1u) / intervalCount;
+        const float uSquared = u * u;
+        const float end = rayLength * uSquared * uSquared;
+        result = composeAtmosphereIntervals(result, evaluateAtmosphereInterval(ray, float2(start, end)));
+        if (all(result.transmittance < 1e-6f))
+            return result;
+
+        start = end;
+    }
+#else
     GPUASSERT(_numInScatteringPoints >= 1u && _numInScatteringPoints <= 128u);
     GPUASSERT(_viewNodeBudget >= 128u && _viewNodeBudget <= 256u);
 
@@ -218,7 +235,8 @@ AtmosphereSegment calculateAtmosphere(AtmosphereRay ray, float2 interval)
             }
         }
     }
-    
+#endif
+
     return result;
 }
 // 시선이 구름층을 통과하는 구간 하나를 가변 간격으로 나눠, 가까운 쪽부터 대기와 구름의 산란광과 투과율을 누적한다.

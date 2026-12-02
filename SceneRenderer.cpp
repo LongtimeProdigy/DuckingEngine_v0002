@@ -1397,11 +1397,20 @@ namespace DK
                         }
 						if (ImGui::CollapsingHeader("Sampling quality"))
 						{
-							InspectorProperty("View work budget", [&] { ImGui::SliderInt("##value", reinterpret_cast<int*>(&atmosphere._viewNodeBudget), 128, 256); });
+							InspectorProperty("Atmosphere quality", [&] {
+								const char* const qualities[] = { "Production", "Low" };
+								int qualityIndex = static_cast<int>(_atmosphereQuality);
+								if (ImGui::Combo("##value", &qualityIndex, qualities, DK_COUNT_OF(qualities)))
+									_atmosphereQuality = static_cast<AtmosphereQuality>(qualityIndex);
+							});
+							if (_atmosphereQuality == AtmosphereQuality::Production)
+							{
+								InspectorProperty("View work budget", [&] { ImGui::SliderInt("##value", reinterpret_cast<int*>(&atmosphere._viewNodeBudget), 128, 256); });
+								InspectorProperty("Initial view intervals", [&] { ImGui::DragInt("##value", reinterpret_cast<int*>(&atmosphere._numInScatteringPoints), 1.0f, 1, 128); });
+							}
                             InspectorProperty("Transmittance LUT work budget", [&] { ImGui::SliderInt("##value", reinterpret_cast<int*>(&atmosphere._opticalNodeBudget), 64, 128); });
                             InspectorProperty("Relative error", [&] { ImGui::DragFloat("##value", &atmosphere._integrationRelativeTolerance, 0.0001f, 0.00001f, 0.05f, "%.5f"); });
 							InspectorProperty("Subdivision depth", [&] { ImGui::DragInt("##value", reinterpret_cast<int*>(&atmosphere._integrationMaxDepth), 1.0f, 0, 10); });
-							InspectorProperty("Initial view intervals", [&] { ImGui::DragInt("##value", reinterpret_cast<int*>(&_atmosphereConstantBufferData._numInScatteringPoints), 1.0f, 1, 128); });
 							InspectorProperty("Initial transmittance LUT intervals", [&] { ImGui::DragInt("##value", reinterpret_cast<int*>(&_atmosphereConstantBufferData._opticalDepthPointCount), 1.0f, 1, 64); });
 						}
 						ImGui::EndTabItem();
@@ -2395,7 +2404,7 @@ namespace DK
 
         startRenderPass(renderModule, *_atmospherePass);
 		{
-			startPipeline("AtmospherePipeline");
+			startPipelinePermutation("AtmospherePipeline", static_cast<uint32>(_atmosphereQuality));
 			{
 				setRootConstantParameter("_materialIndex", gbuffer._colors[2]._texture->getSRV());
 				renderModule.resourceBarrierTransition(lighting->getTextureBuffer(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
