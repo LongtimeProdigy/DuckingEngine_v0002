@@ -51,6 +51,7 @@ namespace DK
 		bool initialize_createMaterialDefinition();
 		bool initialize_createSceneConstantBuffer();
 		void updateCloudNoise(RenderModule& renderModule);
+		void updateCloudShadows(RenderModule& renderModule);
 		void updateAtmosphereTransmittanceLut();
         void updateAtmosphereSkyLighting();
         void updateAtmosphereMultipleScattering();
@@ -70,6 +71,7 @@ namespace DK
 		DKHashMap<uint64, MaterialDefinition> _materialDefinitionMap;
 
 		RenderPass* _cloudNoisePass = nullptr;
+		RenderPass* _cloudShadowPass = nullptr;
 		RenderPass* _transmittancePass = nullptr;
 		RenderPass* _multipleScatteringPass = nullptr;
 		RenderPass* _surfaceBouncePass = nullptr;
@@ -87,7 +89,6 @@ namespace DK
         // Debug
 #if defined(USE_IMGUI)
         bool _localGeometryEnabled = true;
-        bool _compareExtendedAtmosphereTop = false;
 #endif
         float3 _localGeometryCentre = float3(0, 0, 0);
         float _localGeometryRadius = 50000.0f;
@@ -104,6 +105,7 @@ namespace DK
         IBufferRef _cloudConstantBuffer;
         ITextureRef _cloudNoise;
         ITextureRef _cloudWeather;
+        ITextureRef _cloudShadow;
         bool _cloudNoiseValid = false;
 
         // Atmosphere

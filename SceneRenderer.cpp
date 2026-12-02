@@ -59,7 +59,6 @@ namespace DK
         DK_ASSERT_LOG(std::isfinite(_densityReferenceRadius) && _densityReferenceRadius > 0.0f, "Invalid _densityReferenceRadius=%g", _densityReferenceRadius);
         DK_ASSERT_LOG(std::isfinite(_densityTransitionRadius) && _densityTransitionRadius > 0.0f && _densityTransitionRadius < _densityReferenceRadius, "Invalid _densityTransitionRadius=%g, _densityReferenceRadius=%g", _densityTransitionRadius, _densityReferenceRadius);
         DK_ASSERT_LOG(std::isfinite(_atmosphereRadius) && _atmosphereRadius > _densityTransitionRadius, "Invalid _atmosphereRadius=%g, _densityTransitionRadius=%g", _atmosphereRadius, _densityTransitionRadius);
-        DK_ASSERT_LOG(_atmosphereRadius - _densityTransitionRadius <= ATMOSPHERE_LUT_MAX_RADIAL_DEPTH, "Transmittance LUT diagnostic range exceeded: _atmosphereRadius=%g, _densityTransitionRadius=%g, maximum span=%g", _atmosphereRadius, _densityTransitionRadius, ATMOSPHERE_LUT_MAX_RADIAL_DEPTH);
         DK_ASSERT_LOG(std::isfinite(_rayleighHeight) && _rayleighHeight > 0.0f, "Invalid _rayleighHeight=%g", _rayleighHeight);
         DK_ASSERT_LOG(std::isfinite(_mieHeight) && _mieHeight > 0.0f, "Invalid _mieHeight=%g", _mieHeight);
         DK_ASSERT_LOG(std::isfinite(_scatteringScale) && _scatteringScale >= 0.0f, "Invalid _scatteringScale=%g", _scatteringScale);
@@ -117,6 +116,7 @@ namespace DK
 		RenderModule& renderModule = DuckingEngine::getInstance().GetRenderModuleWritable();
 
 		_cloudNoisePass = renderModule.findRenderPass("CloudNoisePass");
+		_cloudShadowPass = renderModule.findRenderPass("AtmosphereCloudShadowPass");
 		_transmittancePass = renderModule.findRenderPass("AtmosphereTransmittancePass");
 		_multipleScatteringPass = renderModule.findRenderPass("AtmosphereMultipleScatteringPass");
 		_surfaceBouncePass = renderModule.findRenderPass("AtmosphereSurfaceBouncePass");
@@ -140,7 +140,7 @@ namespace DK
 				return false;
 		}
 
-		if (_cloudNoisePass == nullptr || _transmittancePass == nullptr || _multipleScatteringPass == nullptr ||
+		if (_cloudNoisePass == nullptr || _cloudShadowPass == nullptr || _transmittancePass == nullptr || _multipleScatteringPass == nullptr ||
 			_surfaceBouncePass == nullptr || _skyLightingPass == nullptr || _oceanPass == nullptr ||
 			_gbufferResolvePass == nullptr || _atmospherePass == nullptr || _bloomHorizontalPass == nullptr ||
 			_bloomVerticalPass == nullptr || _finalOutputPass == nullptr || _mainGeometryPass == nullptr ||
@@ -780,11 +780,13 @@ namespace DK
 		_cloudConstantBuffer = renderModule.createConstantBuffer(sizeof(CloudConstantBuffer), DK_DEBUG_NAME(L"CloudConstantBuffer"));
 		_cloudNoise = renderModule.createTexture3D(DK_DEBUG_NAME("CloudNoise"), DK_CLOUD_NOISE_SIZE, DK_CLOUD_NOISE_SIZE, DK_CLOUD_NOISE_SIZE, DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, true, true);
 		_cloudWeather = renderModule.createTexture(DK_DEBUG_NAME("CloudWeather"), DK_CLOUD_WEATHER_SIZE, DK_CLOUD_WEATHER_SIZE, nullptr, 1, DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, true, true);
-		if (_cloudConstantBuffer == nullptr || _cloudNoise == nullptr || _cloudWeather == nullptr)
+		_cloudShadow = renderModule.createTexture(DK_DEBUG_NAME("CloudShadow"), DK_CLOUD_SHADOW_SIZE, DK_CLOUD_SHADOW_SIZE, nullptr, 1, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, true, true);
+		if (_cloudConstantBuffer == nullptr || _cloudNoise == nullptr || _cloudWeather == nullptr || _cloudShadow == nullptr)
 			return false;
 
 		_cloudConstantBufferData._cloudNoiseIndex = _cloudNoise->getSRV();
 		_cloudConstantBufferData._cloudWeatherIndex = _cloudWeather->getSRV();
+		_cloudConstantBufferData._cloudShadowIndex = _cloudShadow->getSRV();
 
 		_atmosphereConstantBuffer = renderModule.createConstantBuffer(sizeof(AtmosphereConstantBuffer), DK_DEBUG_NAME(L"AtmosphereConstantBuffer"));
 		_atmosphereTransmittanceLut = renderModule.createTexture(DK_DEBUG_NAME("AtmosphereTransmittanceLut"), kAtmosphereLutWidth, kAtmosphereLutHeight * 2u, nullptr, 1, DXGI_FORMAT_R32G32B32A32_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, true, true);
@@ -921,6 +923,9 @@ namespace DK
             if (atmosphereUsesSurfaceBounce(atmosphere) == false)
                 relativeAtmosphere._surfaceBounceStrength = 0.0f;
 			_atmosphereConstantBuffer->upload(&relativeAtmosphere);
+			_cloudConstantBufferData._cloudShadowEnabled = atmosphere._atmosphereSamplingMode == ATMOSPHERE_PRODUCTION
+				&& atmosphere._sunIrradiance > 0.0f && _cloudConstantBufferData._cloudCoverage > 0.0f
+				&& atmosphere._atmosphereRadius - atmosphere._densityReferenceRadius > _cloudConstantBufferData._cloudBaseHeight ? 1u : 0u;
 #if defined(_DK_DEBUG_)
 			_cloudConstantBufferData.validate();
 #endif
@@ -1244,7 +1249,6 @@ namespace DK
 						{
 							if (ImGui::Button("Reset Earth atmosphere"))
 							{
-                                _compareExtendedAtmosphereTop = false;
 								const AtmosphereConstantBuffer defaults;
                                 atmosphere._densityReferenceRadius = defaults._densityReferenceRadius;
                                 atmosphere._densityTransitionRadius = defaults._densityTransitionRadius;
@@ -1268,24 +1272,17 @@ namespace DK
                             atmosphere.validate();
 #endif
 
-                            if (ImGui::Checkbox("Compare extended atmosphere top", &_compareExtendedAtmosphereTop))
-                            {
-                                if (_compareExtendedAtmosphereTop)
-                                {
-                                    float top = atmosphere._densityReferenceRadius + 12.0f * Math::max(atmosphere._rayleighHeight, atmosphere._mieHeight);
-									for (const AtmosphereAbsorptionLayer& layer : atmosphere._absorptionLayers)
-									{
-										if (layer._strength > 0.0f)
-											top = Math::max(top, layer._peakRadius + layer._upperWidth);
-									}
-
-                                    atmosphere._atmosphereRadius = Math::max(top, atmosphere._atmosphereRadius);
-                                }
-								else
+							if (ImGui::Button("Fit atmosphere to density profile"))
+							{
+								// 12 스케일 높이에서는 지수 밀도가 기준 밀도의 약 6e-6까지 내려간다.
+								float top = atmosphere._densityReferenceRadius + 12.0f * Math::max(atmosphere._rayleighHeight, atmosphere._mieHeight);
+								for (const AtmosphereAbsorptionLayer& layer : atmosphere._absorptionLayers)
 								{
-									atmosphere._atmosphereRadius = Math::max(kEarthAtmosphereRadius, atmosphere._densityReferenceRadius + 1.0f);
+									if (layer._strength > 0.0f)
+										top = Math::max(top, layer._peakRadius + layer._upperWidth);
 								}
-                            }
+								atmosphere._atmosphereRadius = top;
+							}
 						}
 
                         if (ImGui::CollapsingHeader("Local geometry region"))
@@ -1691,8 +1688,10 @@ namespace DK
 				startPipeline("AtmosphereSurfaceBouncePipeline");
 				{
 					renderModule.resourceBarrierTransition(_surfaceBounce, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+				setConstantBuffer("SceneConstantBuffer", _sceneConstantBuffer);
 					setConstantBuffer("AtmosphereConstantBuffer", _atmosphereConstantBuffer);
 					setConstantBuffer("ShadowCascadeConstantBuffer", _shadowCascadeConstantBuffer);
+				setConstantBuffer("CloudConstantBuffer", _cloudConstantBuffer);
 					setRootConstantParameter("_surfaceBounceOutputUav", _surfaceBounce->getUAV());
 					renderModule.dispatch(SURFACE_BOUNCE_GRID * SURFACE_BOUNCE_GRID, SURFACE_BOUNCE_GRID, 1u);
 					renderModule.resourceBarrierTransition(_surfaceBounce, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
@@ -2085,18 +2084,36 @@ namespace DK
 		renderModule.resourceBarrierTransition(_cloudNoise, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 		setRootConstantParameter("_cloudNoiseUav", _cloudNoise->getUAV());
 		renderModule.dispatch(DK_CLOUD_NOISE_SIZE, DK_CLOUD_NOISE_SIZE, DK_CLOUD_NOISE_SIZE);
-		renderModule.resourceBarrierTransition(_cloudNoise, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+		renderModule.resourceBarrierTransition(_cloudNoise, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
 		endPipeline();
 
 		startPipeline("CloudWeatherPipeline");
 		renderModule.resourceBarrierTransition(_cloudWeather, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 		setRootConstantParameter("_cloudWeatherUav", _cloudWeather->getUAV());
 		renderModule.dispatch(DK_CLOUD_WEATHER_SIZE, DK_CLOUD_WEATHER_SIZE, 1);
-		renderModule.resourceBarrierTransition(_cloudWeather, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+		renderModule.resourceBarrierTransition(_cloudWeather, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
 		endPipeline();
 		endRenderPass();
 
 		_cloudNoiseValid = true;
+	}
+
+	void SceneRenderer::updateCloudShadows(RenderModule& renderModule)
+	{
+		if (_cloudConstantBufferData._cloudShadowEnabled == 0u)
+			return;
+
+		startRenderPass(renderModule, *_cloudShadowPass);
+		startPipeline("AtmosphereCloudShadowPipeline");
+		renderModule.resourceBarrierTransition(_cloudShadow, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+		setConstantBuffer("SceneConstantBuffer", _sceneConstantBuffer);
+		setConstantBuffer("AtmosphereConstantBuffer", _atmosphereConstantBuffer);
+		setConstantBuffer("CloudConstantBuffer", _cloudConstantBuffer);
+		setRootConstantParameter("_cloudShadowUav", _cloudShadow->getUAV());
+		renderModule.dispatch(DK_CLOUD_SHADOW_SIZE, DK_CLOUD_SHADOW_SIZE, 1u);
+		renderModule.resourceBarrierTransition(_cloudShadow, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+		endPipeline();
+		endRenderPass();
 	}
 
 	void SceneRenderer::updateAtmosphereTransmittanceLut()
@@ -2236,6 +2253,7 @@ namespace DK
 		renderModule.preRender();
 
 		updateCloudNoise(renderModule);
+		updateCloudShadows(renderModule);
 		updateAtmosphereTransmittanceLut();
         updateAtmosphereMultipleScattering();
         updateSurfaceTransport();
@@ -2394,6 +2412,7 @@ namespace DK
 				setConstantBuffer("SceneConstantBuffer", _sceneConstantBuffer);
 				setConstantBuffer("AtmosphereConstantBuffer", _atmosphereConstantBuffer);
 				setConstantBuffer("ShadowCascadeConstantBuffer", _shadowCascadeConstantBuffer);
+				setConstantBuffer("CloudConstantBuffer", _cloudConstantBuffer);
 				SceneManager::PostProcess& postProcess = DuckingEngine::getInstance().getSceneManagerWritable().getPostProcessWritable();
 				renderModule.setVertexBuffers(0, 1, postProcess._mesh._vertexBufferView.get());
 				renderModule.setIndexBuffer(postProcess._mesh._indexBufferView.get());
@@ -2461,7 +2480,6 @@ namespace DK
 			endRenderPass();
 		}
 
-		// Resolve distant sky clouds, then apply exposure and tone mapping to the selected HDR source.
 		startRenderPass(renderModule, *_finalOutputPass);
 		{
 			startPipeline("FinalOutputPipeline");

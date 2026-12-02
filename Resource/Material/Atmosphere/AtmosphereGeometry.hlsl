@@ -40,9 +40,9 @@ float2 solveSphereIntersectionRoots(float radialDot, float c, float sqrtDiscrimi
     return float2(min(q, otherRoot), max(q, otherRoot));
 }
 
-float2 raySphere(const float3 sphereCentre, const float sphereRadius, const float3 rayOrigin, const float3 rayDir)
+float2 rayPlanetSphere(const float sphereRadius, const float3 rayOrigin, const float3 rayDir)
 {
-    const float3 radial = rayOrigin - sphereCentre;
+    const float3 radial = rayOrigin - _planetCentre;
     const float altitude = atmosphereHeight(rayOrigin) + (_densityReferenceRadius - sphereRadius);
     const float c = altitude * (2.0f * sphereRadius + altitude);
     const float b = dot(radial, rayDir);

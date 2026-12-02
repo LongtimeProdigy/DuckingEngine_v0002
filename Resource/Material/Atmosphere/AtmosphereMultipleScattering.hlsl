@@ -8,11 +8,11 @@
 // 단위 태양(sunIntensity가 1)란 뜻으로 이 함수 밖에서 실제 _sunIntensity를 곱해서 사용
 float3 sampleAtmosphereMultipleScattering(uint index, float heightAtReference, float mu)
 {
-    // LUT 생성에서 제곱 간격으로 배치한 높이를 UV로 되돌린다.
     GPUASSERT(_densityTransitionRadius > 1e-6f);
     GPUASSERT(_atmosphereRadius - _densityTransitionRadius > 1e-6f);
     GPUASSERT(abs(mu) <= 1, float4(mu, 0, 0, 0));
     const float heightAtTransition = heightAtReference - atmosphereTransitionHeight();
+    // LUT 생성에서 제곱 간격으로 배치한 높이를 UV로 되돌린다.
     const float v = heightAtTransition < 0.0f
         ? 0.25f * (1.0f - sqrt(saturate(-heightAtTransition / _densityTransitionRadius)))
         : 0.25f + 0.75f * sqrt(saturate(heightAtTransition / (_atmosphereRadius - _densityTransitionRadius)));
@@ -28,7 +28,7 @@ float3 sampleAtmosphereMultipleScattering(uint index, float heightAtReference, f
     GPUASSERT(all(blend1 >= 0));
     return lerp(blend0, blend1, f.y);
 }
-// 실제 태양 irradiance와 사용자 강도
+// MultipleScattering 산란광 근사 게산
 float3 atmosphereMultipleIncident(float heightAtReference, float radialDotSun)
 {
     if (_multipleScatteringStrength <= 0.0f || _multipleScatteringMaxOrder <= 1u) 

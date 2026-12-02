@@ -7,8 +7,6 @@
 // Match the bounce shader's sample budget and minimum cell size used by its integration.
 #define SURFACE_BOUNCE_MAX_SAMPLES 64u
 #define SURFACE_BOUNCE_MIN_CELL_WORLD_SIZE 0.01f
-// Preserve the transmittance shader's existing diagnostic range on the CPU as well.
-#define ATMOSPHERE_LUT_MAX_RADIAL_DEPTH 32000.0f
 
 // Keep sampling modes in the same order as the renderer's quality selector.
 #define ATMOSPHERE_PRODUCTION 0u
@@ -23,7 +21,7 @@
 
 // Shared texture resolutions keep CPU allocation and shader sampling in agreement.
 #define ATMOSPHERE_LUT_WIDTH 512u
-#define ATMOSPHERE_LUT_HEIGHT 128u
+#define ATMOSPHERE_LUT_HEIGHT 256u
 // 다중 산란 LUT의 할당·dispatch·샘플 좌표가 같은 해상도를 사용해야 한다.
 #define ATMOSPHERE_MULTIPLESCATTERING_WIDTH 32u
 #define ATMOSPHERE_MULTIPLESCATTERING_HEIGHT 32u
@@ -37,6 +35,8 @@
 // 구름 텍스처 해상도는 초기화 비용과 보간 품질을 함께 고려한 값이다.
 #define DK_CLOUD_NOISE_SIZE 64
 #define DK_CLOUD_WEATHER_SIZE 256
+// 날씨 패턴 한 주기를 덮으며, 기본 프리셋에서 구름 그림자 텍셀 하나는 250 m에 해당한다.
+#define DK_CLOUD_SHADOW_SIZE 256u
 
 #define DK_CLOUD_LOW_FREQUENCY_CELL_COUNT 4u
 #define DK_CLOUD_MID_FREQUENCY_CELL_COUNT 8u

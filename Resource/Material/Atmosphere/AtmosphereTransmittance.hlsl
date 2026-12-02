@@ -55,13 +55,14 @@ float3 atmosphereOpticalExtinction(float4 columns)
     return atmosphereRayleighScattering() * columns.x + atmosphereMieExtinction() * columns.y + atmosphereAbsorptionExtinction(0u) * columns.z + atmosphereAbsorptionExtinction(1u) * columns.w;
 }
 
-float3 integrateAtmosphereIntervalTransmittance(float3 opticalDepth, float3 extinction, float3 transmittance, float segmentLength)
+// 구간 내 소멸계수가 일정하다고 가정하고, 각 위치에서 구간 시작점까지의 투과율을 평균한다.
+// 구간 전체에서 균일하게 발생한 산란광에 곱하는 가중치다.
+float3 atmosphereIntervalMeanTransmittance(float3 opticalDepth, float3 transmittance)
 {
-    // 광학 깊이가 작으면 1 - 투과율에서 정밀도가 떨어지므로 급수 근사를 사용한다.
-    return float3(
-        opticalDepth.x < FLOAT_EPSILON ? segmentLength * (1.0f - 0.5f * opticalDepth.x) : (1.0f - transmittance.x) / extinction.x,
-        opticalDepth.y < FLOAT_EPSILON ? segmentLength * (1.0f - 0.5f * opticalDepth.y) : (1.0f - transmittance.y) / extinction.y,
-        opticalDepth.z < FLOAT_EPSILON ? segmentLength * (1.0f - 0.5f * opticalDepth.z) : (1.0f - transmittance.z) / extinction.z);
+    // 광학 깊이가 작으면 1 - 투과율에서 정밀도가 떨어지므로(무한으로 발산) 급수 근사를 사용한다.
+    const float3 regular = (1.0f - transmittance) / max(opticalDepth, FLOAT_EPSILON_MIN);
+    const float3 series = 1.0f - 0.5f * opticalDepth + opticalDepth * opticalDepth / 6.0f;
+    return float3(opticalDepth.x < 1e-3f ? series.x : regular.x, opticalDepth.y < 1e-3f ? series.y : regular.y, opticalDepth.z < 1e-3f ? series.z : regular.z);
 }
 
 float atmosphereRayleighPhase(float mu)
@@ -508,7 +509,7 @@ float3 getSunTransmittance(float3 cameraRelativePosition, float3 sunDir)
     if (_scatteringScale <= 0.0f)
         return float3(1, 1, 1);
 
-    const float2 hit = raySphere(_planetCentre, _atmosphereRadius, cameraRelativePosition, sunDir);
+    const float2 hit = rayPlanetSphere(_atmosphereRadius, cameraRelativePosition, sunDir);
     if (hit.y <= 0.0f)
         return float3(1, 1, 1);
 

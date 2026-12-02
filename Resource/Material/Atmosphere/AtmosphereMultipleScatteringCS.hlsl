@@ -100,7 +100,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
             GPUASSERT(all(isfinite(sigma)) && all(sigma >= 0.0f));
             const float3 tau = sigma * width;                                   // width 구간의 opticalDepth
             const float3 transmittance = exp(-tau);                             // width 구간의 투과율 (구간 끝이 구간을 전부를 통과하여 start에 도달할 때 투과율)
-            const float3 weight = integrateAtmosphereIntervalTransmittance(tau, sigma, transmittance, width);
+            const float3 transmittanceIntegral = atmosphereIntervalMeanTransmittance(tau, transmittance) * width;
             
             const float radialSun = clamp(height * sunDir.y + mid * dot(dir, sunDir), -(heightAtReference2 + _densityReferenceRadius), heightAtReference2 + _densityReferenceRadius); // 샘플 위치 Q = float3(0, height, 0) + mid * dir 를 태양 방향으로 투영한 값: dot(Q, sunDir)
             //GPUASSERT(abs(radialSun) <= heightAtReference2 + _densityReferenceRadius, float4(radialSun, heightAtReference2, _densityReferenceRadius, 0));
@@ -124,7 +124,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
                 indirect = scattering * sampleAtmosphereMultipleScattering(_multipleInputSrv, heightAtReference2, clamp(radialSun / r, -1, 1));  // 정밀도 이슈로 clamp
             }
 
-            L += T * (direct + indirect) * weight;  // 구간 안에서 발생한 빛을 적분
+            L += T * (direct + indirect) * transmittanceIntegral; // 구간 안에서 발생한 빛을 적분
             T *= transmittance;                     // 다음 구간까지의 누적 투과율 갱신
             if (all(T < FLOAT_EPSILON))                     // 투과율이 0에 가까우면 남는 빛이 없으므로 이후 계산은 의미가 없으니 종료
                 break;

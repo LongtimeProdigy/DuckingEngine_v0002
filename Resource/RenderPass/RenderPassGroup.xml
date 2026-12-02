@@ -171,6 +171,13 @@
         </ComputePipeline>
     </RenderPass>
 
+    <RenderPass Name="AtmosphereCloudShadowPass">
+        <ComputePipeline Name="AtmosphereCloudShadowPipeline">
+            <RootConstant Buffer="CloudShadowOutputConstants"/>
+            <Shader Entry="CSMain">Material/Atmosphere/AtmosphereCloudShadowCS.hlsl</Shader>
+        </ComputePipeline>
+    </RenderPass>
+
     <RenderPass Name="AtmosphereTransmittancePass">
         <ComputePipeline Name="AtmosphereTransmittancePipeline">
             <RootConstant Buffer="AtmosphereLutOutputConstants"/>

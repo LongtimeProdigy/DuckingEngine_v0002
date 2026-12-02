@@ -14,9 +14,9 @@ VS_OUTPUT VSMain(VS_INPUT input)
     return output;
 }
 
-float4 loadClampedRGBA(Texture2D<float4> source, int2 position)
+float3 loadClampedRGB(Texture2D<float4> source, int2 position)
 {
-    return source.Load(int3(clamp(position, int2(0, 0), int2(_resolution) - 1), 0));
+    return source.Load(int3(clamp(position, int2(0, 0), int2(_resolution) - 1), 0)).rgb;
 }
 
 #endif

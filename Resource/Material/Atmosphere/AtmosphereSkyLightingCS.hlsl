@@ -30,7 +30,7 @@ void CSRadiance(uint3 id : SV_DispatchThreadID)
         return;
 
     const float3 dir = skyDirection((float2(id.xy) + 0.5f) / float2(SKY_WIDTH, SKY_HEIGHT));
-    const float2 hit = raySphere(_planetCentre, _atmosphereRadius, 0.0f, dir);
+    const float2 hit = rayPlanetSphere(_atmosphereRadius, 0.0f, dir);
     const float3 betaR = atmosphereRayleighScattering();
     const float3 betaM = atmosphereMieScattering();
     const float3 sunDir = atmosphereSunDirection();
@@ -55,7 +55,7 @@ void CSRadiance(uint3 id : SV_DispatchThreadID)
             GPUASSERT(all(isfinite(sigma)) && all(sigma >= 0.0f));
             const float3 tau = sigma * width;
             const float3 transmittance = exp(-tau);
-            const float3 weight = integrateAtmosphereIntervalTransmittance(tau, sigma, transmittance, width);
+            const float3 transmittanceIntegral = atmosphereIntervalMeanTransmittance(tau, transmittance) * width;
 
             const float sunRadialProjection = atmosphereRadialProjection(cameraRelativePosition, sunDir, height);
             const float sunVisibility = useSurfaceShadows ? evaluateSurfaceSunVisibility(cameraRelativePosition, false) : 1.0f;
@@ -67,7 +67,7 @@ void CSRadiance(uint3 id : SV_DispatchThreadID)
                 + atmosphereSurfaceBounce(cameraRelativePosition)           // 태양의 표면 반사광
                 * (betaR * density.x + betaM * density.y) / (4.0f * PI)     // SurfaceBounce는 방향별 정보가 없기 떄문에 등방성 위상함수를 사용(등방성 위상함수(4/PI))
                 + atmosphereMultipleIncident(height, sunRadialProjection) * (betaR * density.x + betaM * density.y);    // 대기에서 산란된 빛의 양
-            radiance += T * source * weight;
+            radiance += T * source * transmittanceIntegral;
             T *= transmittance;
 
             if (all(T < 1e-6f))

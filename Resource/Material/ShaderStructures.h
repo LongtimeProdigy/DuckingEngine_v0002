@@ -130,7 +130,8 @@ DK_SHADER_CBUFFER(ShadowCascadeConstantBuffer, b4)
 #define DK_SHARED_ATMOSPHERE_CONSTANT_BUFFER
 #ifdef __cplusplus
     // 지구 대기 프리셋의 초기 반경이며 런타임 환경 설정으로 변경할 수 있다.
-    static constexpr float kEarthAtmosphereRadius = 6390000.0f;
+    // 기준 고도 100 km에서 지구 프리셋의 레일리 상대 밀도는 약 4e-6이다.
+    static constexpr float kEarthAtmosphereRadius = 6460000.0f;
 #endif
 DK_SHADER_CBUFFER(AtmosphereConstantBuffer, b1)
 {
@@ -206,6 +207,10 @@ DK_SHADER_CBUFFER(CloudConstantBuffer, b3)
     DK_SHADER_FLOAT2(_cloudWindSpeedXZ) DK_SHADER_DEFAULT2(8.0f, 3.0f); // Metres per second.
     DK_SHADER_UINT _cloudNoiseIndex DK_SHADER_DEFAULT(0);
     float _cloudScatteringAlbedo DK_SHADER_DEFAULT(0.999f); // Visible-light scattering dominates droplet absorption.
+    DK_SHADER_UINT _cloudShadowIndex DK_SHADER_DEFAULT(0);
+    DK_SHADER_UINT _cloudShadowEnabled DK_SHADER_DEFAULT(0);
+    DK_SHADER_UINT _cloudPadding0 DK_SHADER_DEFAULT(0);
+    DK_SHADER_UINT _cloudPadding1 DK_SHADER_DEFAULT(0);
 
 #if defined(__cplusplus) && defined(_DK_DEBUG_)
     void validate() const;
@@ -502,10 +507,12 @@ struct GpuAssertRecord
     static_assert(offsetof(SkinnedMeshVertex, _boneIndices) == 32);
     static_assert(offsetof(SkinnedMeshVertex, _boneWeights) == 48);
     static_assert(sizeof(SceneConstantBuffer) == 224);
-    static_assert(sizeof(CloudConstantBuffer) == 48);
+    static_assert(sizeof(CloudConstantBuffer) == 64);
     static_assert(offsetof(CloudConstantBuffer, _cloudWeatherIndex) == 28);
     static_assert(offsetof(CloudConstantBuffer, _cloudWindSpeedXZ) == 32);
     static_assert(offsetof(CloudConstantBuffer, _cloudNoiseIndex) == 40);
+    static_assert(offsetof(CloudConstantBuffer, _cloudShadowIndex) == 48);
+    static_assert(offsetof(CloudConstantBuffer, _cloudShadowEnabled) == 52);
     static_assert(offsetof(SceneConstantBuffer, _cameraWorldMatrix) == 32);
     static_assert(sizeof(AtmosphereAbsorptionLayer) == 32, "Match HLSL absorption layer");
     static_assert(sizeof(ShadowCascade) == 80, "Match HLSL cascade layout");

@@ -4,6 +4,7 @@
 #include "PostProcessCommon.hlsl"
 #define ATMOSPHERE_FORCE_LUT
 #include "Atmosphere/AtmosphereTransmittance.hlsl"
+#include "Atmosphere/AtmosphereClouds.hlsl"
 #include "GBufferCommon.hlsl"
 #include "Atmosphere/AtmosphereSkyLighting.hlsl"
 #include "ShadowCascades.hlsl"
@@ -85,6 +86,7 @@ float4 PSMain(VS_OUTPUT input) : SV_Target
     const float3 sunTransmittance = getSunTransmittance(cameraRelativePosition, L);
     const float3 lightFacingNormal = signedNoL >= 0.0f ? N : -N;
     const float visibility = evaluateSurfaceSunVisibility(cameraRelativePosition + lightFacingNormal * max(_shadowBias, 0.0f), true);
-    return float4(ambient + (reflected + transmitted) * atmosphereSunIrradiance() * sunTransmittance * visibility, 1);
+    const float cloudTransmittance = visibility > 0.0f && _cloudShadowEnabled != 0u ? sampleCloudSunTransmittance(cameraRelativePosition, atmosphereHeight(cameraRelativePosition), L) : 1.0f;
+    return float4(ambient + (reflected + transmitted) * atmosphereSunIrradiance() * sunTransmittance * visibility * cloudTransmittance, 1);
 }
 #endif

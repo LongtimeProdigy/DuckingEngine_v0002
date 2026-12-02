@@ -19,7 +19,7 @@ float3 blurBloom(Texture2D<float4> source, int2 pixel, int2 direction, bool extr
     const float exposure = exp2(_exposureEV);
     for (int i = -radius; i <= radius; ++i)
     {
-        float3 color = max(loadClampedRGBA(source, pixel + direction * i).rgb, 0.0f);
+        float3 color = max(loadClampedRGB(source, pixel + direction * i), 0.0f);
         if (extractBright)
         {
             const float brightness = max(color.r, max(color.g, color.b));
@@ -47,6 +47,6 @@ float4 PSVertical(VS_OUTPUT input) : SV_TARGET
     const Texture2D<float4> originalHDR = getTexture(_originalHdrIndex);
     const int2 pixel = int2(input.position.xy);
     const float3 bloom = blurBloom(source, pixel, int2(0, 1), false);
-    const float4 original = loadClampedRGBA(originalHDR, pixel);
-    return float4(max(original.rgb + bloom * _bloomStrength, 0.0f), original.a);
+    const float3 original = loadClampedRGB(originalHDR, pixel);
+    return float4(max(original + bloom * _bloomStrength, 0.0f), 1.0f);
 }
