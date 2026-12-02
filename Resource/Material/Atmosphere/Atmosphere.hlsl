@@ -310,11 +310,13 @@ AtmosphereSegment calculateAtmosphereWithClouds(const AtmosphereRay ray, float r
     const float2 farCloudInterval = cloudIntervals.zw;
     if (farCloudInterval.y > farCloudInterval.x)
     {
+        // 바깥 대기1 or 안쪽 대기
         const AtmosphereSegment middleClear = calculateAtmosphere(ray, float2(startOffset, farCloudInterval.x));
         result = composeAtmosphereIntervals(result, middleClear);
         if (all(result.transmittance < 1e-6f))
             return result;
 
+        // 가까운 구름층 or 먼 구름층
         const AtmosphereSegment farCloud = calculateCloudInterval(ray, farCloudInterval);
         result = composeAtmosphereIntervals(result, farCloud);
         if (all(result.transmittance < 1e-6f))
@@ -323,6 +325,7 @@ AtmosphereSegment calculateAtmosphereWithClouds(const AtmosphereRay ray, float r
         startOffset = farCloudInterval.y;
     }
 
+    // 바깥 대기1 or 바깥 대기1
     const AtmosphereSegment farClear = calculateAtmosphere(ray, float2(startOffset, rayLength));
     return composeAtmosphereIntervals(result, farClear);
 }
