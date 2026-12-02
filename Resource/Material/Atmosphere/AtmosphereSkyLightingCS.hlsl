@@ -1,4 +1,3 @@
-#define ATMOSPHERE_FORCE_LUT
 #include "Atmosphere/AtmosphereTransmittance.hlsl"
 #include "Atmosphere/AtmosphereSkyLighting.hlsl"
 #include "Atmosphere/AtmosphereSurfaceBounce.hlsl"
@@ -34,7 +33,6 @@ void CSRadiance(uint3 id : SV_DispatchThreadID)
     const float3 betaR = atmosphereRayleighScattering();
     const float3 betaM = atmosphereMieScattering();
     const float3 sunDir = atmosphereSunDirection();
-    const bool useSurfaceShadows = _atmosphereSamplingMode != ATMOSPHERE_PREVIEW || _previewAtmosphereShadows != 0u;
     const float mu = dot(dir, sunDir);
     const float phaseR = atmosphereRayleighPhase(mu), phaseM = atmosphereMiePhase(mu);
     float3 T = 1.0f, radiance = 0.0f;
@@ -58,7 +56,7 @@ void CSRadiance(uint3 id : SV_DispatchThreadID)
             const float3 transmittanceIntegral = atmosphereIntervalMeanTransmittance(tau, transmittance) * width;
 
             const float sunRadialProjection = atmosphereRadialProjection(cameraRelativePosition, sunDir, height);
-            const float sunVisibility = useSurfaceShadows ? evaluateSurfaceSunVisibility(cameraRelativePosition, false) : 1.0f;
+            const float sunVisibility = evaluateSurfaceSunVisibility(cameraRelativePosition, false);
             const float3 source = 
                 atmosphereSunIrradiance()                                   // 태양의 밝기
                 * getSunTransmittance(cameraRelativePosition, sunDir)       // 태양에서 p까지의 투과율

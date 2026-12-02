@@ -155,32 +155,24 @@ DK_SHADER_CBUFFER(AtmosphereConstantBuffer, b1)
     float _densityTransitionRadius DK_SHADER_DEFAULT(6358000.0f); // Inner approximation boundary, in metres from centre.
     float _integrationRelativeTolerance DK_SHADER_DEFAULT(0.002f);
     DK_SHADER_UINT _integrationMaxDepth DK_SHADER_DEFAULT(8);
-    DK_SHADER_UINT _atmosphereSamplingMode DK_SHADER_DEFAULT(ATMOSPHERE_PRODUCTION);
-    DK_SHADER_UINT _transmittanceLutIndex DK_SHADER_DEFAULT(0);
+    DK_SHADER_UINT _viewNodeBudget DK_SHADER_DEFAULT(256);
+    DK_SHADER_UINT _opticalNodeBudget DK_SHADER_DEFAULT(128);
     float _rayleighScale DK_SHADER_DEFAULT(1.0f);
     float _mieScale DK_SHADER_DEFAULT(1.0f);
     float _mieAbsorptionScale DK_SHADER_DEFAULT(0.0f);
     float _mieAnisotropy DK_SHADER_DEFAULT(0.76f);
     DK_SHADER_FLOAT3(_sunColor) DK_SHADER_DEFAULT3(1.0f, 1.0f, 1.0f); // Linear RGB chromaticity; normalized to unit luminance in the helper.
     float _skyLightingStrength DK_SHADER_DEFAULT(1.0f);
+    DK_SHADER_UINT _transmittanceLutIndex DK_SHADER_DEFAULT(0);
     DK_SHADER_UINT _skyRadianceIndex DK_SHADER_DEFAULT(0);
     DK_SHADER_UINT _skyFilteredIndex DK_SHADER_DEFAULT(0);
-    DK_SHADER_UINT _viewNodeBudget DK_SHADER_DEFAULT(256);
-    DK_SHADER_UINT _opticalNodeBudget DK_SHADER_DEFAULT(128);
-    AtmosphereAbsorptionLayer _absorptionLayers[DK_ATMOSPHERE_ABSORPTION_LAYER_COUNT];
     DK_SHADER_UINT _surfaceBounceIndex DK_SHADER_DEFAULT(0);
+    AtmosphereAbsorptionLayer _absorptionLayers[DK_ATMOSPHERE_ABSORPTION_LAYER_COUNT];
     DK_SHADER_UINT _surfaceBounceSamples DK_SHADER_DEFAULT(32);
     float _surfaceBounceStrength DK_SHADER_DEFAULT(1.0f);
-    DK_SHADER_UINT _surfaceBouncePadding DK_SHADER_DEFAULT(0u);
     DK_SHADER_UINT _multipleScatteringLutIndex DK_SHADER_DEFAULT(0);
     float _multipleScatteringStrength DK_SHADER_DEFAULT(1.0f);
     DK_SHADER_UINT _multipleScatteringMaxOrder DK_SHADER_DEFAULT(4);
-    float _multipleScatteringPadding DK_SHADER_DEFAULT(0);
-    // Eight intervals give one preview evaluation per production seed, without the refinement evaluations.
-    DK_SHADER_UINT _previewViewIntervalCount DK_SHADER_DEFAULT(8u);
-    DK_SHADER_UINT _previewAtmosphereShadows DK_SHADER_DEFAULT(0u);
-    DK_SHADER_UINT _previewSurfaceBounce DK_SHADER_DEFAULT(0u);
-    DK_SHADER_UINT _previewPadding DK_SHADER_DEFAULT(0u);
 
 #if defined(__cplusplus) && defined(_DK_DEBUG_)
     void validate() const;
@@ -525,17 +517,16 @@ struct GpuAssertRecord
     static_assert(offsetof(ShadowCascadeConstantBuffer, _shadowBias) == 8);
     static_assert(offsetof(ShadowCascadeConstantBuffer, _shadowCascadeBlend) == 12);
     static_assert(offsetof(ShadowCascadeConstantBuffer, _shadowCascades) == 16);
-    static_assert(sizeof(AtmosphereConstantBuffer) == 256, "Match the HLSL cbuffer layout");
-    static_assert(offsetof(AtmosphereConstantBuffer, _previewViewIntervalCount) == 240);
-    static_assert(offsetof(AtmosphereConstantBuffer, _previewAtmosphereShadows) == 244);
-    static_assert(offsetof(AtmosphereConstantBuffer, _previewSurfaceBounce) == 248);
-    static_assert(offsetof(AtmosphereConstantBuffer, _multipleScatteringLutIndex) == 224, "Match HLSL multiple-scattering controls");
+    static_assert(sizeof(AtmosphereConstantBuffer) == 228, "Match the HLSL cbuffer layout");
+    static_assert(offsetof(AtmosphereConstantBuffer, _multipleScatteringLutIndex) == 216, "Match HLSL multiple-scattering controls");
     static_assert(offsetof(AtmosphereConstantBuffer, _absorptionLayers) == 144, "Match HLSL absorption layers");
-    static_assert(offsetof(AtmosphereConstantBuffer, _surfaceBounceIndex) == 208);
+    static_assert(offsetof(AtmosphereConstantBuffer, _surfaceBounceIndex) == 140);
+    static_assert(offsetof(AtmosphereConstantBuffer, _surfaceBounceSamples) == 208);
     static_assert(offsetof(AtmosphereConstantBuffer, _densityReferenceRadius) == 32, "Match HLSL density reference offset");
     static_assert(offsetof(AtmosphereConstantBuffer, _densityTransitionRadius) == 76, "Match HLSL transition offset");
     static_assert(offsetof(AtmosphereConstantBuffer, _rayleighScale) == 96, "Match scattering controls");
-    static_assert(offsetof(AtmosphereConstantBuffer, _skyRadianceIndex) == 128, "Match sky controls");
+    static_assert(offsetof(AtmosphereConstantBuffer, _transmittanceLutIndex) == 128);
+    static_assert(offsetof(AtmosphereConstantBuffer, _skyRadianceIndex) == 132, "Match sky controls");
     static_assert(sizeof(SpherePrimitiveInfo) == 32);
     static_assert(offsetof(SpherePrimitiveInfo, _color) == 16);
     static_assert(sizeof(LinePrimitiveInfo) == 36);

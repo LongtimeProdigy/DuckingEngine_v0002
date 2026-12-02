@@ -1,8 +1,6 @@
 #ifndef ATMOSPHERE_MULTIPLESCATTERING_CS_HLSL
 #define ATMOSPHERE_MULTIPLESCATTERING_CS_HLSL
 
-#define ATMOSPHERE_FORCE_LUT
-
 #include "Atmosphere/AtmosphereMultipleScattering.hlsl"
 
 // 방향 적분과 광선 구간 적분의 고정 품질 예산이다. 두 개수는 서로 독립적이다.
@@ -107,12 +105,12 @@ void CSMain(uint3 id : SV_DispatchThreadID)
             //GPUASSERT(abs(radialSun) <= heightAtReference2 + _densityReferenceRadius, float4(height, sunDir.y, mid, dot(dir, sunDir)));
             GPUASSERT(abs(radialSun) <= heightAtReference2 + _densityReferenceRadius, float4(height * sunDir.y, mid, dot(dir, sunDir), mid * dot(dir, sunDir)));
             GPUASSERT(heightAtReference2 <= (_atmosphereRadius - _densityReferenceRadius), float4(heightAtReference2, atmosphereTransitionHeight(), _atmosphereRadius - _densityReferenceRadius, 0));
-            const AtmosphereOpticalDepth optical = atmosphereSunOpticalDepth(heightAtReference2, radialSun, atmosphereTopDistance(heightAtReference2, radialSun));
+            const float4 sunDensityColumns = atmosphereSunOpticalDepth(heightAtReference2, radialSun, atmosphereTopDistance(heightAtReference2, radialSun));
 
             // direct = 태양→구간 투과율 × (Rayleigh 산란계수×밀도×위상함수 + Mie 산란계수×밀도×위상함수)
             // direct는 단위 태양 조사량(즉. sunIntensity가 1)을 기준으로 값을 설정하고 이후에 실제 랜더링에서 sunIntensity를 곱한다. sunIntensity에 의해 산란량이 linear증가하므로 이렇게해도 괜찮다.
             // 이 이점으로는 sunIntensity가 변해도 LUT를 새로 갱신하지 않아도 된다는 것이다.
-            const float3 direct = exp(-atmosphereOpticalExtinction(optical.value)) * (betaR * density.x * phase.x + betaM * density.y * phase.y);
+            const float3 direct = exp(-atmosphereOpticalExtinction(sunDensityColumns)) * (betaR * density.x * phase.x + betaM * density.y * phase.y);
             float3 indirect = 0.0f; // 이미 대기에서 산란한 빛이 해당 구간에서 다시 산란한 기여
             if (_multipleIteration > 0u)
             {

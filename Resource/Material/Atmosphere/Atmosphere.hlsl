@@ -1,10 +1,6 @@
 ﻿#ifndef __DEFINE_ATMOSPHERE_HLSL__
 #define __DEFINE_ATMOSPHERE_HLSL__
 
-#if ATMOSPHERE_PREVIEW_PASS
-#define ATMOSPHERE_FORCE_LUT
-#endif
-
 #include "CommonRendering.hlsl"
 #include "CommonTexture.hlsl"
 #include "Atmosphere/AtmosphereParameters.hlsl"
@@ -12,9 +8,7 @@
 #include "Atmosphere/AtmosphereSurfaceBounce.hlsl"
 #include "Atmosphere/AtmosphereMultipleScattering.hlsl"
 
-#if ATMOSPHERE_PREVIEW_PASS == 0
 #include "Atmosphere/AtmosphereClouds.hlsl"
-#endif
 
 cbuffer AtmosphereInputConstants : register(b2)
 {
@@ -27,8 +21,6 @@ struct AtmosphereSegment
 {
     float3 transmittance;
     float3 inScattering;
-    uint limitReached;
-    uint workNodes;
 };
 
 struct AtmosphereRay
@@ -40,10 +32,6 @@ struct AtmosphereRay
     float _rayleighPhase;
     float _miePhase;
 };
-
-static const uint ATMOSPHERE_INTERVAL_CLEAR = 0u;
-static const uint ATMOSPHERE_INTERVAL_REFERENCE_ALLOWED = 1u;
-static const uint ATMOSPHERE_INTERVAL_CLOUD = 2u;
 
 struct VS_INPUT
 {
@@ -70,8 +58,6 @@ AtmosphereSegment atmosphereIdentity()
     AtmosphereSegment result;
     result.transmittance = float3(1, 1, 1);
     result.inScattering = float3(0, 0, 0);
-    result.limitReached = 0u;
-    result.workNodes = 0u;
     return result;
 }
 
@@ -80,8 +66,6 @@ AtmosphereSegment composeAtmosphereIntervals(AtmosphereSegment nearPart, Atmosph
     AtmosphereSegment result;
     result.transmittance = nearPart.transmittance * farPart.transmittance;
     result.inScattering = nearPart.inScattering + nearPart.transmittance * farPart.inScattering;    // 멀리있던 inScattering은 앞(near)의 transmittance에 영향을 받기떄문에 곱해야함
-    result.limitReached = nearPart.limitReached | farPart.limitReached;
-    result.workNodes = nearPart.workNodes + farPart.workNodes;
     return result;
 }
 
@@ -91,7 +75,7 @@ float cloudPhase(float mu, float anisotropy)
     return (1.0f - anisotropy * anisotropy) / (4.0f * PI * denominator * sqrt(denominator));
 }
 // 구간 중점의 밀도와 조명으로 구간 전체의 투과율과 카메라 방향 산란광을 근사한다.
-AtmosphereSegment evaluateAtmosphereInterval(const AtmosphereRay ray, float2 interval, uint intervalMode)
+AtmosphereSegment evaluateAtmosphereInterval(const AtmosphereRay ray, float2 interval, bool integrateClouds = false)
 {
     AtmosphereSegment result = atmosphereIdentity();
 
@@ -102,18 +86,12 @@ AtmosphereSegment evaluateAtmosphereInterval(const AtmosphereRay ray, float2 int
     GPUASSERT(heightAtDensity <= (_atmosphereRadius - _densityReferenceRadius), float4(length(samplePoint), midpoint, 0, 0));
 
     const float4 segmentDensity = atmosphereDensity(heightAtDensity) * segmentLength;
-#if ATMOSPHERE_PREVIEW_PASS == 0
-    const bool integrateClouds = intervalMode == ATMOSPHERE_INTERVAL_CLOUD;
     const float cameraDistance = integrateClouds ? length(samplePoint) : 0.0f;
     const float pixelFootprint = 2.0f * getFOVTangent() * cameraDistance / float(_resolution.y);
     const float cloudVolumeFootprint = max(pixelFootprint, segmentLength);
     const float cloudWeatherFootprint = max(pixelFootprint, segmentLength * length(ray._direction.xz));
     const float cloudDepth = integrateClouds ? cloudDensity(samplePoint, heightAtDensity, cloudVolumeFootprint, cloudWeatherFootprint) * _cloudExtinction * segmentLength : 0.0f;
     const float cloudScatteringDepth = cloudDepth * _cloudScatteringAlbedo;
-#else
-    const float cloudDepth = 0.0f;
-    const float cloudScatteringDepth = 0.0f;
-#endif
     const float3 opticalDepth = atmosphereOpticalExtinction(segmentDensity) + cloudDepth;
 
     // 현재 높이의 시선 방향 투과율
@@ -124,19 +102,12 @@ AtmosphereSegment evaluateAtmosphereInterval(const AtmosphereRay ray, float2 int
         return result;
 
     const float sunRadialProjection = atmosphereRadialProjection(samplePoint, ray._sunDirection, heightAtDensity);
-    const bool allowReference = intervalMode == ATMOSPHERE_INTERVAL_REFERENCE_ALLOWED;
-    const AtmosphereOpticalDepth sunOpticalDepth = atmosphereSunOpticalDepth(heightAtDensity, sunRadialProjection, sunLength, allowReference);
-    result.limitReached = sunOpticalDepth.limitReached;
+    const float4 sunDensityColumns = atmosphereSunOpticalDepth(heightAtDensity, sunRadialProjection, sunLength);
 
-#if ATMOSPHERE_PREVIEW_PASS
-    const float sunVisibility = _previewAtmosphereShadows != 0u ? evaluateSurfaceSunVisibility(samplePoint, false) : 1.0f;
-#else
     const float sunVisibility = evaluateSurfaceSunVisibility(samplePoint, false);
-#endif
     const float3 meanTransmittance = atmosphereIntervalMeanTransmittance(opticalDepth, result.transmittance);
-    const float3 sunIrradiance = atmosphereSunIrradiance() * sunVisibility * exp(-atmosphereOpticalExtinction(sunOpticalDepth.value));
+    const float3 sunIrradiance = atmosphereSunIrradiance() * sunVisibility * exp(-atmosphereOpticalExtinction(sunDensityColumns));
     float cloudSunTransmittance = 1.0f;
-#if ATMOSPHERE_PREVIEW_PASS == 0
     if (_cloudShadowEnabled != 0u && any(sunIrradiance > 0.0f))
     {
         if (cloudDepth <= 0.0f)
@@ -161,7 +132,6 @@ AtmosphereSegment evaluateAtmosphereInterval(const AtmosphereRay ray, float2 int
             }
         }
     }
-#endif
 
     // 태양 inScatterning 계산
     const float3 betaR = atmosphereRayleighScattering();
@@ -178,35 +148,8 @@ AtmosphereSegment evaluateAtmosphereInterval(const AtmosphereRay ray, float2 int
     return result;
 }
 
-#if ATMOSPHERE_PREVIEW_PASS
-// 프리뷰에서 맑은 대기의 시선 방향 산란광과 투과율을 고정된 스텝 예산으로 적분한다.
-AtmosphereSegment calculateAtmospherePreview(const AtmosphereRay ray, float rayLength)
-{
-    AtmosphereSegment result = atmosphereIdentity();
-    if (rayLength <= 0.0f)
-        return result;
-
-    const float inverseIntervalCount = rcp(float(_previewViewIntervalCount));
-    float start = 0.0f;
-
-    [loop]
-    for (uint index = 0u; index < _previewViewIntervalCount; ++index)
-    {
-        const float u = float(index + 1u) * inverseIntervalCount;
-        const float uSquared = u * u;   // 광학적으로 두꺼운 긴 경로에서는 카메라 가까이에 고정된 수의 구간을 더 촘촘히 배치한다.
-        const float end = index + 1u == _previewViewIntervalCount ? rayLength : rayLength * uSquared * uSquared;
-        result = composeAtmosphereIntervals(result, evaluateAtmosphereInterval(ray, float2(start, end), ATMOSPHERE_INTERVAL_CLEAR));
-        if (all(result.transmittance < 1e-6f))
-            break;
-
-        start = end;
-    }
-
-    return result;
-}
-#else
 // 맑은 대기 Interval의 여러 구간으로 나누어 최종 투과율 및 inScattering을 반환
-AtmosphereSegment calculateAtmosphere(AtmosphereRay ray, float2 interval, uint intervalMode)
+AtmosphereSegment calculateAtmosphere(AtmosphereRay ray, float2 interval)
 {
     AtmosphereSegment result = atmosphereIdentity();
     const float rayLength = interval.y - interval.x;
@@ -218,8 +161,7 @@ AtmosphereSegment calculateAtmosphere(AtmosphereRay ray, float2 interval, uint i
     GPUASSERT(_numInScatteringPoints >= 1u && _numInScatteringPoints <= 128u);
     GPUASSERT(_viewNodeBudget >= 128u && _viewNodeBudget <= 256u);
 
-    const bool allowReference = intervalMode == ATMOSPHERE_INTERVAL_REFERENCE_ALLOWED;
-    const uint seeds = atmosphereUsesLut(allowReference) ? _numInScatteringPoints : max(_numInScatteringPoints, 32u);
+    const uint seeds = _numInScatteringPoints;
     const float heightAtReference = atmosphereHeight(ray._origin);
     const float radialDot = atmosphereRadialProjection(ray._origin, ray._direction, heightAtReference);
 
@@ -234,7 +176,7 @@ AtmosphereSegment calculateAtmosphere(AtmosphereRay ray, float2 interval, uint i
         const float u0 = float(seed) / seeds;
         const float u1 = float(seed + 1u) / seeds;
         stack[0] = float3(rayLength * u0 * u0, rayLength * u1 * u1, 0.0f);
-        estimateStack[0] = evaluateAtmosphereInterval(ray, stack[0].xy, intervalMode);
+        estimateStack[0] = evaluateAtmosphereInterval(ray, stack[0].xy);
 
         [loop]
         while (size > 0u)
@@ -250,8 +192,8 @@ AtmosphereSegment calculateAtmosphere(AtmosphereRay ray, float2 interval, uint i
             const float split = geometrySplit >= 0.0f ? geometrySplit : midpoint;
             // 상위 구간에서 두 부분으로 나눠 적분할 때 현재 구간을 이미 평가했다.
             const AtmosphereSegment coarse = estimateStack[size];
-            const AtmosphereSegment left = evaluateAtmosphereInterval(ray, float2(start, split), intervalMode);
-            const AtmosphereSegment right = evaluateAtmosphereInterval(ray, float2(split, end), intervalMode);
+            const AtmosphereSegment left = evaluateAtmosphereInterval(ray, float2(start, split));
+            const AtmosphereSegment right = evaluateAtmosphereInterval(ray, float2(split, end));
             const AtmosphereSegment fine = composeAtmosphereIntervals(left, right);
 
             const float fraction = (end - start) / rayLength;
@@ -270,8 +212,6 @@ AtmosphereSegment calculateAtmosphere(AtmosphereRay ray, float2 interval, uint i
             else
             {
                 result = composeAtmosphereIntervals(result, fine);
-                result.limitReached |= needsSplit ? 1u : 0u;
-                result.workNodes = visitedNodes;
                 // 누적 투과율이 백만분의 일 미만이면 남은 경로의 적분을 생략한다.
                 if (all(result.transmittance < 1e-6f))
                     return result;
@@ -325,7 +265,7 @@ AtmosphereSegment calculateCloudInterval(const AtmosphereRay ray, float2 interva
         const float stepEndDistance = (stepIndex + 1u == maxStepCount) ? intervalEndDistance : min(stepStartDistance + stepLength, intervalEndDistance);
         const float2 stepInterval = float2(stepStartDistance, stepEndDistance);
 
-        const AtmosphereSegment step = evaluateAtmosphereInterval(ray, stepInterval, ATMOSPHERE_INTERVAL_CLOUD);
+        const AtmosphereSegment step = evaluateAtmosphereInterval(ray, stepInterval, true);
         result = composeAtmosphereIntervals(result, step);
         if (all(result.transmittance < 1e-6f))
             break;
@@ -335,11 +275,10 @@ AtmosphereSegment calculateCloudInterval(const AtmosphereRay ray, float2 interva
     return result;
 }
 
-AtmosphereSegment calculateAtmosphereWithClouds(const AtmosphereRay ray, float rayLength, bool referencePixel)
+AtmosphereSegment calculateAtmosphereWithClouds(const AtmosphereRay ray, float rayLength)
 {
-    // 맑은 대기 적분과 결과를 비교할 수 있도록 기준 모드와 진단 모드에서는 구름을 적분하지 않는다.
     float4 cloudIntervals = 0.0f;
-    if (_cloudCoverage > 0.0f && _atmosphereSamplingMode == ATMOSPHERE_PRODUCTION && rayLength > 0.0f)
+    if (_cloudCoverage > 0.0f && rayLength > 0.0f)
     {
         const float2 planetHit = rayPlanetSphere(_densityReferenceRadius, ray._origin, ray._direction);
         const bool entersPlanet = planetHit.y > 0.0f && (planetHit.x > 0.0f || dot(ray._origin - _planetCentre, ray._direction) < 0.0f);
@@ -349,13 +288,12 @@ AtmosphereSegment calculateAtmosphereWithClouds(const AtmosphereRay ray, float r
 
     // 계산상 최악의 상황 : 바깥 대기1 -> 가까운 구름층 -> 안쪽 대기 -> 먼 구름층 -> 바깥 대기2 (구름층이 도넛 모양이라 행성 대기를 가로로 지르면 가능함)
     AtmosphereSegment result = atmosphereIdentity();
-    const uint clearMode = referencePixel ? ATMOSPHERE_INTERVAL_REFERENCE_ALLOWED : ATMOSPHERE_INTERVAL_CLEAR;
     float startOffset = 0.0f;
     const float2 nearCloudInterval = cloudIntervals.xy;
     if (nearCloudInterval.y > nearCloudInterval.x)
     {
         // 바깥 대기1
-        const AtmosphereSegment nearClear = calculateAtmosphere(ray, float2(0.0f, nearCloudInterval.x), clearMode);
+        const AtmosphereSegment nearClear = calculateAtmosphere(ray, float2(0.0f, nearCloudInterval.x));
         result = composeAtmosphereIntervals(result, nearClear);
         if (all(result.transmittance < 1e-6f))
             return result;
@@ -372,7 +310,7 @@ AtmosphereSegment calculateAtmosphereWithClouds(const AtmosphereRay ray, float r
     const float2 farCloudInterval = cloudIntervals.zw;
     if (farCloudInterval.y > farCloudInterval.x)
     {
-        const AtmosphereSegment middleClear = calculateAtmosphere(ray, float2(startOffset, farCloudInterval.x), clearMode);
+        const AtmosphereSegment middleClear = calculateAtmosphere(ray, float2(startOffset, farCloudInterval.x));
         result = composeAtmosphereIntervals(result, middleClear);
         if (all(result.transmittance < 1e-6f))
             return result;
@@ -385,10 +323,9 @@ AtmosphereSegment calculateAtmosphereWithClouds(const AtmosphereRay ray, float r
         startOffset = farCloudInterval.y;
     }
 
-    const AtmosphereSegment farClear = calculateAtmosphere(ray, float2(startOffset, rayLength), clearMode);
+    const AtmosphereSegment farClear = calculateAtmosphere(ray, float2(startOffset, rayLength));
     return composeAtmosphereIntervals(result, farClear);
 }
-#endif
 
 float4 PSMain(VS_OUTPUT input) : SV_TARGET
 {
@@ -443,24 +380,7 @@ float4 PSMain(VS_OUTPUT input) : SV_TARGET
     const float scatteringCosine = clamp(dot(rayDir, sunDir), -1.0f, 1.0f);
     const AtmosphereRay atmosphereRay = { atmosphereStart, rayDir, sunDir, scatteringCosine, atmosphereRayleighPhase(scatteringCosine), atmosphereMiePhase(scatteringCosine) };
 
-#if ATMOSPHERE_PREVIEW_PASS
-    const AtmosphereSegment atmosphere = calculateAtmospherePreview(atmosphereRay, integrationLength);
-#else
-    // 중첩 직접 적분은 화면 중앙의 16×16 픽셀에서만 허용한다. 나머지 픽셀은 LUT를 사용한다.
-    const bool referencePixel = all(abs(input.position.xy - 0.5f * float2(_resolution)) < 8.0f);
-    const AtmosphereSegment atmosphere = calculateAtmosphereWithClouds(atmosphereRay, integrationLength, referencePixel);
-
-    if (_atmosphereSamplingMode == ATMOSPHERE_LIMIT_DEBUG && referencePixel)
-        return float4(atmosphere.limitReached != 0u ? float3(1, 0, 0) : float3(0, 0.25f, 0), 1.0f);
-    if (_atmosphereSamplingMode == ATMOSPHERE_WORK_DEBUG)
-    {
-        const float work = float(atmosphere.workNodes) / clamp(float(_viewNodeBudget), 128.0f, 256.0f);
-        return float4(work, atmosphere.limitReached != 0u ? 0.0f : 0.25f, 1.0f - work, 1.0f);
-    }
-    if (_atmosphereSamplingMode == ATMOSPHERE_TRANSMITTANCE_DEBUG)
-        return float4(atmosphere.transmittance, 1.0f);
-#endif
-
+    const AtmosphereSegment atmosphere = calculateAtmosphereWithClouds(atmosphereRay, integrationLength);
     const float3 composedHDR = backgroundRadiance * atmosphere.transmittance + atmosphere.inScattering;
     return float4(composedHDR, 1.0f);
 }

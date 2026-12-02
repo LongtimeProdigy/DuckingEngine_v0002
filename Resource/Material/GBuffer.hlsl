@@ -2,7 +2,6 @@
 #define GBUFFER_LIGHTING_HLSL
 
 #include "PostProcessCommon.hlsl"
-#define ATMOSPHERE_FORCE_LUT
 #include "Atmosphere/AtmosphereTransmittance.hlsl"
 #include "Atmosphere/AtmosphereClouds.hlsl"
 #include "GBufferCommon.hlsl"

@@ -1,4 +1,3 @@
-#define ATMOSPHERE_FORCE_LUT
 #include "Atmosphere/AtmosphereTransmittance.hlsl"
 #include "Atmosphere/AtmosphereClouds.hlsl"
 #include "ShadowCascades.hlsl"

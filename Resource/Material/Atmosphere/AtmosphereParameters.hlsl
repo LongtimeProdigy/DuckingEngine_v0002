@@ -9,11 +9,6 @@
 #include "ShaderStructures.h"
 #undef DK_SHADER_ATMOSPHERE
 
-bool atmosphereUsesLut(bool allowReference = true)
-{
-    return allowReference == false || (_atmosphereSamplingMode != ATMOSPHERE_REFERENCE && _atmosphereSamplingMode != ATMOSPHERE_LIMIT_DEBUG);
-}
-
 float3 atmosphereSunDirection()
 {
     const float angle = radians(_sunDegree);

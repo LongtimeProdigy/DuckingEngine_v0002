@@ -196,127 +196,6 @@ float atmosphereSplitPoint(float heightAtReference, float radialDot, float start
     return -1.0f;
 }
 
-struct AtmosphereOpticalDepth
-{
-    float4 value;
-    uint limitReached;
-};
-
-// 광선을 따라 pathLength만큼 진행하며 레일리·미·흡수층별 밀도를 거리에 대해 적분한다.
-// 밀도 변화 지점과 적분 오차를 기준으로 구간을 세분화한다.
-// 추가 분할이 필요하지만 분할 한계에 도달하면 limitReached를 설정한다.
-AtmosphereOpticalDepth integrateAtmosphereOpticalDepth(float heightAtReference, float radialDot, float pathLength)
-{
-    AtmosphereOpticalDepth result;
-    result.value = 0.0f;
-    result.limitReached = 0u;
-
-    if (pathLength <= 0.0f)
-        return result;
-
-    const float3 betaR = atmosphereRayleighScattering();
-    const float3 betaM = atmosphereMieExtinction();
-    const float3 absorption0 = atmosphereAbsorptionExtinction(0u);
-    const float3 absorption1 = atmosphereAbsorptionExtinction(1u);
-    const float4 betaMax = float4(
-        max(betaR.x, max(betaR.y, betaR.z)), max(betaM.x, max(betaM.y, betaM.z)),
-        max(absorption0.x, max(absorption0.y, absorption0.z)), max(absorption1.x, max(absorption1.y, absorption1.z))
-        );
-
-    uint visitedNodes = 0u;
-    float3 stack[12];   // x는 startpoint, y는 nextpoint, z는 depth
-    [loop]
-    for (uint seed = 0u; seed < _opticalDepthPointCount; ++seed)
-    {
-        uint remainStackCount = 1u;
-        stack[0] = float3(pathLength * (float(seed) / _opticalDepthPointCount), pathLength * (float(seed + 1u) / _opticalDepthPointCount), 0.0f);
-        [loop]
-        while (remainStackCount > 0u)
-        {
-            ++visitedNodes;
-            const float3 node = stack[--remainStackCount];
-            const float startPos = node.x;
-            const float endPos = node.y;
-            const float midPos = 0.5f * (startPos + endPos);
-            const float length = endPos - startPos;
-            const uint depth = uint(node.z);
-
-            // 중점의 Density
-            const float4 midDensity = atmosphereDensity(atmosphereHeightOnRay(heightAtReference, radialDot, midPos)) * length;
-            const float geometrySplit = atmosphereSplitPoint(heightAtReference, radialDot, startPos, endPos);
-
-#if 0
-            // split 양 구간의 중점의 Density 합
-            const float split = geometrySplit >= 0.0f ? geometrySplit : midPos;
-            const float4 left = atmosphereDensity(atmosphereHeightOnRay(heightAtReference, radialDot, 0.5f * (startPos + split)))  * (split - startPos);
-            const float4 right = atmosphereDensity(atmosphereHeightOnRay(heightAtReference, radialDot, 0.5f * (split + endPos))) * (endPos - split);
-            const float4 fine = left + right;
-            GPUASSERT(all(isfinite(fine)) && all(fine >= 0));
-
-            const float4 opticalDepthError = abs(fine - midDensity) * betaMax;
-
-            // 길이가 짧을수록 절대 허용 오차도 줄이고, opticalDepth의 값이 작을수록 절대 허용 오차도 줄인다. 즉, 값이 작을수록 오차도 엄격하게 적용한다.
-            // 첫항: 구간 길이에 비례해 배분한 절대 허용 오차, 둘째 항: 적분값 크기에 비례하는 상대 허용 오차
-            const float4 tolerance = 1e-5f * (length / pathLength) + _integrationRelativeTolerance * (fine * betaMax);
-            const bool needsSplit = geometrySplit >= 0.0f || any(opticalDepthError > tolerance);
-            // (_opticalDepthPointCount - seed - 1u) : 아직 시작하지 않은 sement 수
-            // + 2u : 이번에 추가 될 left, right node 2개
-            if (needsSplit && depth < _integrationMaxDepth && split > startPos && split < endPos && visitedNodes + remainStackCount + (_opticalDepthPointCount - seed - 1u) + 2u <= _opticalNodeBudget)
-            {
-                stack[remainStackCount++] = float3(split, endPos, depth + 1u);
-                stack[remainStackCount++] = float3(startPos, split, depth + 1u);
-            }
-            else
-            {
-                result.value += fine;
-                result.limitReached |= needsSplit ? 1u : 0u;
-            }
-#else
-            if(geometrySplit >= 0.f)
-            {
-                if (depth < _integrationMaxDepth && visitedNodes + remainStackCount + (_opticalDepthPointCount - seed - 1u) + 2u <= _opticalNodeBudget)
-                {
-                    stack[remainStackCount++] = float3(geometrySplit, endPos, depth + 1u);
-                    stack[remainStackCount++] = float3(startPos, geometrySplit, depth + 1u);
-                }
-                else
-                {
-                    result.value += midDensity;
-                    result.limitReached |= 1u;
-                }
-            }
-            else
-            {
-                // split 양 구간의 중점의 Density 합
-                const float4 left = atmosphereDensity(atmosphereHeightOnRay(heightAtReference, radialDot, 0.5f * (startPos + midPos)))  * (midPos - startPos);
-                const float4 right = atmosphereDensity(atmosphereHeightOnRay(heightAtReference, radialDot, 0.5f * (midPos + endPos))) * (endPos - midPos);
-                const float4 fine = left + right;
-                GPUASSERT(all(isfinite(fine)) && all(fine >= 0));
-
-                const float4 opticalDepthError = abs(fine - midDensity) * betaMax;
-                // 길이가 짧을수록 절대 허용 오차도 줄이고, opticalDepth의 값이 작을수록 절대 허용 오차도 줄인다. 즉, 값이 작을수록 오차도 엄격하게 적용한다.
-                // 첫항: 구간 길이에 비례해 배분한 절대 허용 오차, 둘째 항: 적분값 크기에 비례하는 상대 허용 오차
-                const float4 tolerance = 1e-5f * (length / pathLength) + _integrationRelativeTolerance * (fine * betaMax);
-                const bool needsSplit = any(opticalDepthError > tolerance);
-                // [(_opticalDepthPointCount - seed - 1u) : 아직 시작하지 않은 sement 수] + [2u : 이번에 추가 될 left, right node 2개]
-                if (needsSplit && depth < _integrationMaxDepth && midPos > startPos && midPos < endPos && visitedNodes + remainStackCount + (_opticalDepthPointCount - seed - 1u) + 2u <= _opticalNodeBudget)
-                {
-                    stack[remainStackCount++] = float3(midPos, endPos, depth + 1u);
-                    stack[remainStackCount++] = float3(startPos, midPos, depth + 1u);
-                }
-                else
-                {
-                    result.value += fine;
-                    result.limitReached |= needsSplit ? 1u : 0u;
-                }
-            }
-#endif
-        }
-    }
-
-    return result;
-}
-
 // heightAtReference부터 rayDir방향으로 쏠 때 atmosphereRadius구를 벗어나는 path length룰 반환함
 float atmosphereTopDistance(float heightAtReference, float radialDot)
 {
@@ -349,25 +228,10 @@ float atmosphereHorizonCosine(float heightAtReference)
     return -sqrt(heightAtTransition * (2.0f * _densityTransitionRadius + heightAtTransition)) / heightAtCentre;
 }
 
-// heightAtReference에서 태양 방향으로 _atmosphereRadius까지의 ‘성분별 밀도 적분값’을 반환. LUT를 직접 사용하지만 LUT사용불가면 직접적분값을 반환
-AtmosphereOpticalDepth atmosphereSunOpticalDepthOutsideTransitionRadius(float heightAtReference, float radialDot, float pathLength, bool allowReference = true)
+// 출발 고도와 방향으로 대기 외곽까지의 레일리·미·흡수층 밀도 적분값을 LUT에서 읽는다.
+float4 sampleAtmosphereTransmittanceLut(float heightAtReference, float radialDot)
 {
-    if (pathLength <= 0.0f)
-    {
-        AtmosphereOpticalDepth empty;
-        empty.value = 0.0f;
-        empty.limitReached = 0u;
-        return empty;
-    }
-
     GPUASSERT(heightAtReference >= atmosphereTransitionHeight() && heightAtReference <= _atmosphereRadius - _densityReferenceRadius);
-#if !defined(ATMOSPHERE_FORCE_LUT)
-    if (atmosphereUsesLut(allowReference) == false || heightAtReference < atmosphereTransitionHeight() || heightAtReference > _atmosphereRadius - _densityReferenceRadius)
-    {
-        GPUASSERT(heightAtReference <= (_atmosphereRadius - _densityReferenceRadius), float4(heightAtReference, atmosphereTransitionHeight(), _atmosphereRadius - _densityReferenceRadius, allowReference ? 1 : 0));
-        return integrateAtmosphereOpticalDepth(heightAtReference, radialDot, pathLength);
-    }
-#endif
 
     const float radius = _densityReferenceRadius + heightAtReference;
     GPUASSERT(isfinite(radius) && radius >= 1e-10f, float4(radius, heightAtReference, _densityReferenceRadius, radialDot));
@@ -391,17 +255,9 @@ AtmosphereOpticalDepth atmosphereSunOpticalDepthOutsideTransitionRadius(float he
     const float4 c = lut.Load(int3(p0.x, p1.y, 0));
     const float4 d = lut.Load(int3(p1, 0));
 
-    AtmosphereOpticalDepth result;
-    result.value = lerp(lerp(a, b, blend.x), lerp(c, d, blend.x), blend.y);
-    GPUASSERT(all(result.value >= 0));
-
-    const int2 flags = int2(0, ATMOSPHERE_LUT_HEIGHT);
-    const float f0 = lut.Load(int3(int2(p0) + flags, 0)).x;
-    const float f1 = lut.Load(int3(int2(p1.x, p0.y) + flags, 0)).x;
-    const float f2 = lut.Load(int3(int2(p0.x, p1.y) + flags, 0)).x;
-    const float f3 = lut.Load(int3(int2(p1) + flags, 0)).x;
-    result.limitReached = max(max(f0, f1), max(f2, f3)) > 0.0f ? 1u : 0u;
-    return result;
+    const float4 densityColumns = lerp(lerp(a, b, blend.x), lerp(c, d, blend.x), blend.y);
+    GPUASSERT(all(densityColumns >= 0));
+    return densityColumns;
 }
 
 float atmosphereAbsorptionGauss(float height, float radialDot, float a, float b, uint layer)
@@ -461,11 +317,12 @@ float2 atmosphereInteriorAbsorptionDepth(float heightAtReference, float radialDo
     return result;
 }
 // heightAtReference에서 태양 방향으로 나아가는 경로의 성분별 밀도 적분값을 반환
-AtmosphereOpticalDepth atmosphereSunOpticalDepth(float heightAtReference, float radialDot, float pathLength, bool allowReference = true)
+float4 atmosphereSunOpticalDepth(float heightAtReference, float radialDot, float pathLength)
 {
-    // TransitionRadius 밖일 때
-    if (heightAtReference >= atmosphereTransitionHeight() || pathLength <= 0.0f)
-        return atmosphereSunOpticalDepthOutsideTransitionRadius(heightAtReference, radialDot, pathLength, allowReference);
+    if (pathLength <= 0.0f)
+        return 0.0f;
+    if (heightAtReference >= atmosphereTransitionHeight())
+        return sampleAtmosphereTransmittanceLut(heightAtReference, radialDot);
 
     // TransitionRadius 안일 때, TransitionRadius Core와의 접점을 찾아서 Density 계산
     const float heightAtTransition = heightAtReference - atmosphereTransitionHeight();
@@ -486,21 +343,17 @@ AtmosphereOpticalDepth atmosphereSunOpticalDepth(float heightAtReference, float 
     GPUASSERT(isfinite(exitDistance) && exitDistance >= 0.0f, float4(exitDistance, root, radialDot, c));
 
     const float coreLength = min(exitDistance, pathLength); // pathLength가 TransitionRadius Core 안에서 끝나는 경우 pathLength를 보내줘야하니 min연산
-    AtmosphereOpticalDepth result;
-    result.value = float4(atmosphereInteriorOpticalDepth(heightAtTransition, radialDot, coreLength), atmosphereInteriorAbsorptionDepth(heightAtReference, radialDot, coreLength));
-    result.limitReached = 0u;
+    float4 densityColumns = float4(atmosphereInteriorOpticalDepth(heightAtTransition, radialDot, coreLength), atmosphereInteriorAbsorptionDepth(heightAtReference, radialDot, coreLength));
 
     // Core 바깥으로 이어지는 구간이 있으면 더함
     if (coreLength < pathLength)
     {
         GPUASSERT(root >= 0);
-        GPUASSERT(root <= _densityTransitionRadius, float4(root, _densityTransitionRadius, allowReference ? 1 : 0, 0));
-        const AtmosphereOpticalDepth outer = atmosphereSunOpticalDepthOutsideTransitionRadius(atmosphereTransitionHeight(), root, pathLength - coreLength, allowReference);
-        result.value += outer.value;
-        result.limitReached = outer.limitReached;
+        GPUASSERT(root <= _densityTransitionRadius, float4(root, _densityTransitionRadius, 0, 0));
+        densityColumns += sampleAtmosphereTransmittanceLut(atmosphereTransitionHeight(), root);
     }
 
-    return result;
+    return densityColumns;
 }
 
 // cameraRelativePosition에서 sunDir방향으로의 투과율을 구함 (LUT 사용)
@@ -518,8 +371,8 @@ float3 getSunTransmittance(float3 cameraRelativePosition, float3 sunDir)
     const float heightAtReference = hit.x > 0.0f ? _atmosphereRadius - _densityReferenceRadius : atmosphereHeight(origin);
     GPUASSERT(heightAtReference <= (_atmosphereRadius - _densityReferenceRadius), float4(heightAtReference, atmosphereTransitionHeight(), _atmosphereRadius - _densityReferenceRadius, 0));
     const float sunRadialProjection = atmosphereRadialProjection(origin, sunDir, heightAtReference);
-    const AtmosphereOpticalDepth optical = atmosphereSunOpticalDepth(heightAtReference, sunRadialProjection, hit.y);
-    return exp(-atmosphereOpticalExtinction(optical.value));
+    const float4 densityColumns = atmosphereSunOpticalDepth(heightAtReference, sunRadialProjection, hit.y);
+    return exp(-atmosphereOpticalExtinction(densityColumns));
 }
 
 // 2.3283064365386963e-10: 1 / 2³²입니다. 0~1 값 반환

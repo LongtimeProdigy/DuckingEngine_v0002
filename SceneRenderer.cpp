@@ -24,11 +24,6 @@
 
 namespace DK
 {
-    static bool atmosphereUsesSurfaceBounce(const AtmosphereConstantBuffer& atmosphere)
-    {
-        return atmosphere._surfaceBounceStrength > 0.0f && (atmosphere._atmosphereSamplingMode != ATMOSPHERE_PREVIEW || atmosphere._previewSurfaceBounce != 0u);
-    }
-
 #if defined(_DK_DEBUG_)
     void AtmosphereAbsorptionLayer::validate([[maybe_unused]] uint32 layerIndex) const
     {
@@ -54,8 +49,6 @@ namespace DK
 
     void AtmosphereConstantBuffer::validate() const
     {
-        DK_ASSERT_LOG(_atmosphereSamplingMode <= ATMOSPHERE_PREVIEW, "Invalid atmosphere sampling mode: %u", _atmosphereSamplingMode);
-        DK_ASSERT_LOG(_previewViewIntervalCount >= ATMOSPHERE_PREVIEW_MIN_VIEW_INTERVALS && _previewViewIntervalCount <= ATMOSPHERE_PREVIEW_MAX_VIEW_INTERVALS, "Invalid preview view interval count: %u", _previewViewIntervalCount);
         DK_ASSERT_LOG(std::isfinite(_densityReferenceRadius) && _densityReferenceRadius > 0.0f, "Invalid _densityReferenceRadius=%g", _densityReferenceRadius);
         DK_ASSERT_LOG(std::isfinite(_densityTransitionRadius) && _densityTransitionRadius > 0.0f && _densityTransitionRadius < _densityReferenceRadius, "Invalid _densityTransitionRadius=%g, _densityReferenceRadius=%g", _densityTransitionRadius, _densityReferenceRadius);
         DK_ASSERT_LOG(std::isfinite(_atmosphereRadius) && _atmosphereRadius > _densityTransitionRadius, "Invalid _atmosphereRadius=%g, _densityTransitionRadius=%g", _atmosphereRadius, _densityTransitionRadius);
@@ -99,7 +92,6 @@ namespace DK
 	bool SceneRenderer::initialize()
 	{
 #if defined(_DK_DEBUG_)
-        _atmosphereConstantBufferData._atmosphereSamplingMode = ATMOSPHERE_PREVIEW;
         _atmosphereConstantBufferData.validate();
         validateShadowCascadeParameters();
         _cloudConstantBufferData.validate();
@@ -789,7 +781,7 @@ namespace DK
 		_cloudConstantBufferData._cloudShadowIndex = _cloudShadow->getSRV();
 
 		_atmosphereConstantBuffer = renderModule.createConstantBuffer(sizeof(AtmosphereConstantBuffer), DK_DEBUG_NAME(L"AtmosphereConstantBuffer"));
-		_atmosphereTransmittanceLut = renderModule.createTexture(DK_DEBUG_NAME("AtmosphereTransmittanceLut"), kAtmosphereLutWidth, kAtmosphereLutHeight * 2u, nullptr, 1, DXGI_FORMAT_R32G32B32A32_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, true, true);
+		_atmosphereTransmittanceLut = renderModule.createTexture(DK_DEBUG_NAME("AtmosphereTransmittanceLut"), kAtmosphereLutWidth, kAtmosphereLutHeight, nullptr, 1, DXGI_FORMAT_R32G32B32A32_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, true, true);
 		if (_atmosphereTransmittanceLut == nullptr)
 			return false;
 
@@ -908,7 +900,7 @@ namespace DK
 
 			const float sunAngle = atmosphere._sunDegree * Math::kToRadian;
 			const float3 lightDirection(0, -Math::sin(sunAngle), -Math::cos(sunAngle));
-			const bool shadowCascadesEnabled = _renderLocalScene && (_shadowCascadeConstantBufferData._shadowStrength > 0.0f || atmosphereUsesSurfaceBounce(atmosphere));
+			const bool shadowCascadesEnabled = _renderLocalScene && (_shadowCascadeConstantBufferData._shadowStrength > 0.0f || atmosphere._surfaceBounceStrength > 0.0f);
 			prepareShadowCascades(cameraPosition, lightDirection, shadowCascadesEnabled);
 		}
 
@@ -920,11 +912,8 @@ namespace DK
 			relativeAtmosphere._planetCentre[0] = static_cast<float>(-dx);
 			relativeAtmosphere._planetCentre[1] = static_cast<float>(-dy);
 			relativeAtmosphere._planetCentre[2] = static_cast<float>(-dz);
-            if (atmosphereUsesSurfaceBounce(atmosphere) == false)
-                relativeAtmosphere._surfaceBounceStrength = 0.0f;
 			_atmosphereConstantBuffer->upload(&relativeAtmosphere);
-			_cloudConstantBufferData._cloudShadowEnabled = atmosphere._atmosphereSamplingMode == ATMOSPHERE_PRODUCTION
-				&& atmosphere._sunIrradiance > 0.0f && _cloudConstantBufferData._cloudCoverage > 0.0f
+			_cloudConstantBufferData._cloudShadowEnabled = atmosphere._sunIrradiance > 0.0f && _cloudConstantBufferData._cloudCoverage > 0.0f
 				&& atmosphere._atmosphereRadius - atmosphere._densityReferenceRadius > _cloudConstantBufferData._cloudBaseHeight ? 1u : 0u;
 #if defined(_DK_DEBUG_)
 			_cloudConstantBufferData.validate();
@@ -1400,36 +1389,12 @@ namespace DK
                         }
 						if (ImGui::CollapsingHeader("Sampling quality"))
 						{
-							const char* samplingModes[] = { "Production", "Direct reference", "Reference limits", "Production work", "Production transmittance", "Development preview" };
-                            static_assert(DK_COUNT_OF(samplingModes) == ATMOSPHERE_PREVIEW + 1u);
-							InspectorProperty("Atmosphere integration", [&] { ImGui::Combo("##value", reinterpret_cast<int*>(&atmosphere._atmosphereSamplingMode), samplingModes, DK_COUNT_OF(samplingModes)); });
-                            if (atmosphere._atmosphereSamplingMode == ATMOSPHERE_PREVIEW)
-                            {
-                                InspectorProperty("Preview view intervals", [&] {
-                                    int intervalCount = static_cast<int>(atmosphere._previewViewIntervalCount);
-                                    if (ImGui::SliderInt("##value", &intervalCount, ATMOSPHERE_PREVIEW_MIN_VIEW_INTERVALS, ATMOSPHERE_PREVIEW_MAX_VIEW_INTERVALS, "%d", ImGuiSliderFlags_AlwaysClamp))
-                                        atmosphere._previewViewIntervalCount = static_cast<uint32>(intervalCount);
-                                });
-                                InspectorProperty("Atmosphere shadows", [&] {
-                                    bool enabled = atmosphere._previewAtmosphereShadows != 0u;
-                                    if (ImGui::Checkbox("##value", &enabled))
-                                        atmosphere._previewAtmosphereShadows = enabled ? 1u : 0u;
-                                });
-                                InspectorProperty("Surface bounce into atmosphere", [&] {
-                                    bool enabled = atmosphere._previewSurfaceBounce != 0u;
-                                    if (ImGui::Checkbox("##value", &enabled))
-                                        atmosphere._previewSurfaceBounce = enabled ? 1u : 0u;
-                                });
-                                ImGui::TextWrapped("Preview omits volumetric clouds. Surface shadows still use the scene shadow settings.");
-                            }
-                            if (atmosphere._atmosphereSamplingMode == ATMOSPHERE_REFERENCE || atmosphere._atmosphereSamplingMode == ATMOSPHERE_LIMIT_DEBUG)
-                                ImGui::TextWrapped("Direct integration is limited to the centre 16x16 pixels. Surrounding pixels use Production. Move the camera to inspect a feature at the centre.");
 							InspectorProperty("View work budget", [&] { ImGui::SliderInt("##value", reinterpret_cast<int*>(&atmosphere._viewNodeBudget), 128, 256); });
-                            InspectorProperty("Light work budget", [&] { ImGui::SliderInt("##value", reinterpret_cast<int*>(&atmosphere._opticalNodeBudget), 64, 128); });
+                            InspectorProperty("Transmittance LUT work budget", [&] { ImGui::SliderInt("##value", reinterpret_cast<int*>(&atmosphere._opticalNodeBudget), 64, 128); });
                             InspectorProperty("Relative error", [&] { ImGui::DragFloat("##value", &atmosphere._integrationRelativeTolerance, 0.0001f, 0.00001f, 0.05f, "%.5f"); });
 							InspectorProperty("Subdivision depth", [&] { ImGui::DragInt("##value", reinterpret_cast<int*>(&atmosphere._integrationMaxDepth), 1.0f, 0, 10); });
 							InspectorProperty("Initial view intervals", [&] { ImGui::DragInt("##value", reinterpret_cast<int*>(&_atmosphereConstantBufferData._numInScatteringPoints), 1.0f, 1, 128); });
-							InspectorProperty("Initial light intervals", [&] { ImGui::DragInt("##value", reinterpret_cast<int*>(&_atmosphereConstantBufferData._opticalDepthPointCount), 1.0f, 1, 64); });
+							InspectorProperty("Initial transmittance LUT intervals", [&] { ImGui::DragInt("##value", reinterpret_cast<int*>(&_atmosphereConstantBufferData._opticalDepthPointCount), 1.0f, 1, 64); });
 						}
 						ImGui::EndTabItem();
 					}
@@ -1681,7 +1646,7 @@ namespace DK
         RenderModule& renderModule = DuckingEngine::getInstance().GetRenderModuleWritable();
         renderShadowCascades(renderModule);
 
-        if (updateBounce && atmosphereUsesSurfaceBounce(atmosphere))
+        if (updateBounce && atmosphere._surfaceBounceStrength > 0.0f)
         {
             startRenderPass(renderModule, *_surfaceBouncePass);
 			{
@@ -2119,7 +2084,6 @@ namespace DK
 	void SceneRenderer::updateAtmosphereTransmittanceLut()
 	{
 		const AtmosphereConstantBuffer& p = _atmosphereConstantBufferData;
-		// The sky-lighting compute pass always uses the bounded transmittance LUT.
 		const AtmosphereConstantBuffer& previous = _cachedAtmosphereLutParameters;
 		const bool dirty = _atmosphereLutValid == false
 			|| memcmp(p._absorptionLayers, previous._absorptionLayers, sizeof(p._absorptionLayers)) != 0
@@ -2206,7 +2170,6 @@ namespace DK
         bool dirty = _skyLightingValid == false || p._multipleScatteringStrength != old._multipleScatteringStrength
             || p._multipleScatteringMaxOrder != old._multipleScatteringMaxOrder || p._surfaceBounceStrength != old._surfaceBounceStrength
             || shadowCascades._shadowCascadesEnabled != _cachedSkyShadowCascadesEnabled || shadowCascades._shadowStrength != _cachedSkyShadowStrength
-            || p._atmosphereSamplingMode != old._atmosphereSamplingMode || p._previewAtmosphereShadows != old._previewAtmosphereShadows || p._previewSurfaceBounce != old._previewSurfaceBounce
             || p._sunDegree != old._sunDegree
             || p._sunIrradiance != old._sunIrradiance || p._mieAnisotropy != old._mieAnisotropy;
         for (uint32 i = 0; i < 3; ++i)
@@ -2424,8 +2387,7 @@ namespace DK
 
         startRenderPass(renderModule, *_atmospherePass);
 		{
-            const bool preview = _atmosphereConstantBufferData._atmosphereSamplingMode == ATMOSPHERE_PREVIEW;
-			startPipelinePermutation("AtmospherePipeline", preview ? 1u : 0u);
+			startPipeline("AtmospherePipeline");
 			{
 				setRootConstantParameter("_materialIndex", gbuffer._colors[2]._texture->getSRV());
 				renderModule.resourceBarrierTransition(lighting->getTextureBuffer(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
@@ -2434,8 +2396,7 @@ namespace DK
 				setConstantBuffer("SceneConstantBuffer", _sceneConstantBuffer);
 				setConstantBuffer("AtmosphereConstantBuffer", _atmosphereConstantBuffer);
 				setConstantBuffer("ShadowCascadeConstantBuffer", _shadowCascadeConstantBuffer);
-                if (preview == false)
-                    setConstantBuffer("CloudConstantBuffer", _cloudConstantBuffer);
+				setConstantBuffer("CloudConstantBuffer", _cloudConstantBuffer);
 
 				SceneManager& sceneManager = DuckingEngine::getInstance().getSceneManagerWritable();
 				SceneManager::PostProcess& postProcess = sceneManager.getPostProcessWritable();
