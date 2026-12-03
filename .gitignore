@@ -366,3 +366,4 @@ imgui.ini
 !/lib/dxc_2026_08_11/lib/x64/
 /lib/dxc_2026_08_11/lib/x64/*
 !/lib/dxc_2026_08_11/lib/x64/dxcompiler.lib
+DuckginEngine_v0002.args.json
