@@ -31,8 +31,4 @@
 #define DK_CLOUD_MID_FREQUENCY_CELL_COUNT 8u
 #define DK_CLOUD_HIGH_FREQUENCY_CELL_COUNT 16u
 
-// 샘플의 범위가 넓어 개별 노이즈 셀을 구분하기 어려울 때 사용하는 평균값이다.
-#define DK_CLOUD_PERLIN_MEAN 0.5f
-#define DK_CLOUD_WORLEY_MEAN 0.48f
-
 #endif

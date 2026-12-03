@@ -86,11 +86,7 @@ AtmosphereSegment evaluateAtmosphereInterval(const AtmosphereRay ray, float2 int
     GPUASSERT(heightAtDensity <= (_atmosphereRadius - _densityReferenceRadius), float4(length(samplePoint), midpoint, 0, 0));
 
     const float4 segmentDensity = atmosphereDensity(heightAtDensity) * segmentLength;
-    const float cameraDistance = integrateClouds ? length(samplePoint) : 0.0f;
-    const float pixelFootprint = 2.0f * getFOVTangent() * cameraDistance / float(_resolution.y);
-    const float cloudVolumeFootprint = max(pixelFootprint, segmentLength);
-    const float cloudWeatherFootprint = max(pixelFootprint, segmentLength * length(ray._direction.xz));
-    const float cloudDepth = integrateClouds ? cloudDensity(samplePoint, heightAtDensity, cloudVolumeFootprint, cloudWeatherFootprint) * _cloudExtinction * segmentLength : 0.0f;
+    const float cloudDepth = integrateClouds ? cloudDensity(samplePoint, heightAtDensity) * _cloudExtinction * segmentLength : 0.0f;
     const float cloudScatteringDepth = cloudDepth * _cloudScatteringAlbedo;
     const float3 opticalDepth = atmosphereOpticalExtinction(segmentDensity) + cloudDepth;
 
@@ -123,7 +119,7 @@ AtmosphereSegment evaluateAtmosphereInterval(const AtmosphereRay ray, float2 int
             }
             else
             {
-                const float cloudSunDepth = cloudSunOpticalDepth(samplePoint, ray._sunDirection, sunLength, cloudVolumeFootprint, cloudWeatherFootprint, cloudSunStepCount);
+                const float cloudSunDepth = cloudSunOpticalDepth(samplePoint, ray._sunDirection, sunLength, cloudSunStepCount);
                 cloudSunTransmittance = exp(-cloudSunDepth);
                 // 가중치가 낮고 넓은 위상 함수와 완화된 소광으로 고차 산란을 근사한다.
                 const float singleScattering = cloudPhase(ray._scatteringCosine, 0.8f) * cloudSunTransmittance;

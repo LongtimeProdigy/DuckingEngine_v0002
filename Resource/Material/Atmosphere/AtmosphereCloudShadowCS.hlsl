@@ -18,7 +18,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     const float3 closestPoint = float3(position.x, 0.0f, 0.0f) + shadowUp * position.y + sunDirection * dot(_planetCentre, sunDirection);
 
     // 행성 중심에 가장 가까운 점을 기준으로 광선 양쪽의 구름 투과율을 각각 저장한다.
-    const float backDepth = cloudSunOpticalDepth(closestPoint, -sunDirection, FLOAT_MAX, texelSize, texelSize, cloudSunStepCount);
-    const float frontDepth = cloudSunOpticalDepth(closestPoint, sunDirection, FLOAT_MAX, texelSize, texelSize, cloudSunStepCount);
+    const float backDepth = cloudSunOpticalDepth(closestPoint, -sunDirection, FLOAT_MAX, cloudSunStepCount);
+    const float frontDepth = cloudSunOpticalDepth(closestPoint, sunDirection, FLOAT_MAX, cloudSunStepCount);
     getTextureRW(_cloudShadowUav)[id.xy] = float4(exp(-float2(backDepth, frontDepth)), 0.0f, 0.0f);
 }

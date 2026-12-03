@@ -87,10 +87,7 @@ void CSVolume(uint3 id : SV_DispatchThreadID)
     const float worley = 0.7f * lowWorley + 0.3f * midWorley;
     const float shape = lerp(worley, 1.0f, perlin);
     const float detail = 0.7f * midWorley + 0.3f * highWorley;
-    // broadShape와 broadDetail은 세밀한 노이즈 일부를 평균값으로 바꿔 만든 버전, 먼 구름이나 샘플 간격이 넓은 구간에서 이쪽을 더 많이 사용하면 미세한 패턴이 깜빡이는 현상을 줄일 수 있음
-    const float broadShape = lerp(0.7f * lowWorley + 0.3f * DK_CLOUD_WORLEY_MEAN, 1.0f, 0.65f * lowPerlin + 0.35f * DK_CLOUD_PERLIN_MEAN);
-    const float broadDetail = 0.7f * midWorley + 0.3f * DK_CLOUD_WORLEY_MEAN;
-    getTexture3DRW(_cloudNoiseUav)[id] = float4(shape, detail, broadShape, broadDetail);
+    getTexture3DRW(_cloudNoiseUav)[id] = float4(shape, detail, 0.0f, 0.0f);
 }
 
 [numthreads(8, 8, 1)]
@@ -107,8 +104,5 @@ void CSWeather(uint2 id : SV_DispatchThreadID)
     const float coverage = lowCoverage + 0.25f * cloudPerlin(coverageUVW, DK_CLOUD_MID_FREQUENCY_CELL_COUNT) + 0.10f * cloudPerlin(coverageUVW, DK_CLOUD_HIGH_FREQUENCY_CELL_COUNT);
     // 값이 낮으면 위쪽 밀도가 일찍 줄고, 높으면 더 높은 곳까지 구름이 남습니다.
     const float type = cloudPerlin(typeUVW, DK_CLOUD_LOW_FREQUENCY_CELL_COUNT);
-    // 작은 변화를 줄인 broadCoverage: 멀거나 샘플 간격이 넓을 때 R 대신 이 값을 더 많이 섞습니다.
-    const float broadCoverage = lowCoverage + 0.35f * DK_CLOUD_PERLIN_MEAN;
-    // R/B로 해당 지역에 구름이 얼마나 남을지 정하고, G로 높이 프로파일을 결정한 뒤, CSVolume()의 3D 패턴과 결합해 현재 샘플의 실제 구름 밀도를 구함
-    getTextureRW(_cloudWeatherUav)[id] = float4(smoothstep(0.30f, 0.68f, coverage), smoothstep(0.24f, 0.64f, type), smoothstep(0.30f, 0.68f, broadCoverage), 0.0f);
+    getTextureRW(_cloudWeatherUav)[id] = float4(smoothstep(0.30f, 0.68f, coverage), smoothstep(0.24f, 0.64f, type), 0.0f, 0.0f);
 }
