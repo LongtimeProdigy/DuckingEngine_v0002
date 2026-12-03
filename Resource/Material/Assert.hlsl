@@ -18,7 +18,9 @@ void GPUAssert(bool condition, float4 data) {}
 static bool gGpuAssertAttempted = false;
 RWByteAddressBuffer GpuAssertBuffer : register(u0, space0);
 
-void GPUAssertRecordImpl(uint fileId, uint sourceLine, bool condition, uint4 data, uint dataType)
+// 단언 호출마다 기록 코드가 복제되지 않도록 하고, DXIL 호출 경계에는 스칼라만 전달한다.
+[noinline]
+void GPUAssertRecordImpl(uint fileId, uint sourceLine, bool condition, uint x, uint y, uint z, uint w, uint dataType)
 {
     if (condition)
         return;
@@ -34,16 +36,17 @@ void GPUAssertRecordImpl(uint fileId, uint sourceLine, bool condition, uint4 dat
     if (previous == 0u)
     {
         GpuAssertBuffer.Store3(DK_GPU_ASSERT_HEADER_OFFSET, uint3(fileId, sourceLine, dataType));
-        GpuAssertBuffer.Store4(DK_GPU_ASSERT_DATA_OFFSET, data);
+        GpuAssertBuffer.Store4(DK_GPU_ASSERT_DATA_OFFSET, uint4(x, y, z, w));
     }
 }
 void GPUAssertImpl(uint fileId, uint sourceLine, bool condition, uint4 data = uint4(0, 0, 0, 0))
 {
-    GPUAssertRecordImpl(fileId, sourceLine, condition, data, DK_GPU_ASSERT_UINT4);
+    GPUAssertRecordImpl(fileId, sourceLine, condition, data.x, data.y, data.z, data.w, DK_GPU_ASSERT_UINT4);
 }
 void GPUAssertImpl(uint fileId, uint sourceLine, bool condition, float4 data)
 {
-    GPUAssertRecordImpl(fileId, sourceLine, condition, asuint(data), DK_GPU_ASSERT_FLOAT4);
+    const uint4 dataBits = asuint(data);
+    GPUAssertRecordImpl(fileId, sourceLine, condition, dataBits.x, dataBits.y, dataBits.z, dataBits.w, DK_GPU_ASSERT_FLOAT4);
 }
 
 // 조건만 전달한 경우
