@@ -89,8 +89,10 @@ namespace DK
 	static std::mt19937 gen(rd());
 	//static std::normal_distribution<float> dist(0, 1);
 
-	bool SceneRenderer::initialize()
+	bool SceneRenderer::initialize(HardwareSpec hardwareSpec)
 	{
+		_atmosphereQuality = hardwareSpec == HardwareSpec::Low ? AtmosphereQuality::Low : AtmosphereQuality::Production;
+
 #if defined(_DK_DEBUG_)
         _atmosphereConstantBufferData.validate();
         validateShadowCascadeParameters();

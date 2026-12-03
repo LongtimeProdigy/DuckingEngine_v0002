@@ -15,6 +15,7 @@ namespace DK
 
 	class RaytracingRenderer;
 	class Camera;
+	enum class HardwareSpec : uint8;
 
 	class SceneRenderer
 	{
@@ -22,7 +23,7 @@ namespace DK
 
 	public:
 		// Initialize
-		bool initialize();
+		bool initialize(HardwareSpec hardwareSpec);
 
 		// Helper
 		const MaterialDefinition* getMaterialDefinition(uint64 materialNameHash) const;
@@ -110,7 +111,7 @@ namespace DK
         bool _cloudNoiseValid = false;
 
         // Atmosphere
-        enum class AtmosphereQuality : uint32
+        enum class AtmosphereQuality : uint8
         {
             Production = 0,
             Low = 1

@@ -1,5 +1,6 @@
 ﻿#include "stdafx.h"
 #include "Application.h"
+#include "DuckingEngine.h"
 
 #ifdef _DK_WINDOW_
 #include <shlobj.h>
@@ -76,6 +77,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE prevInstance, PSTR cmdLine, in
     int width = 1920;
     int height = 1080;
     DK::DKString levelPath;
+    DK::HardwareSpec hardwareSpec = DK::HardwareSpec::High;
     int argumentCount = 0;
     LPWSTR* arguments = CommandLineToArgvW(GetCommandLineW(), &argumentCount);
     if (arguments == nullptr)
@@ -89,7 +91,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE prevInstance, PSTR cmdLine, in
         if (splitter.size() != 2)
         {
             LocalFree(arguments);
-            MessageBoxW(nullptr, L"실행 인자는 --이름=값 형식으로 지정하세요.\n예: --level=Scenes/ForestValley.xml", L"DuckingEngine 경고", MB_OK | MB_ICONWARNING);
+            MessageBoxW(nullptr, L"실행 인자는 --이름=값 또는 -약어=값 형식으로 지정하세요.\n예: --HardwareSpec=Low 또는 -s=Low", L"DuckingEngine 경고", MB_OK | MB_ICONWARNING);
             return -1;
         }
         if (splitter[0] == "--resourcePath" || splitter[0] == "-r")
@@ -108,6 +110,22 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE prevInstance, PSTR cmdLine, in
         {
             levelPath = splitter[1];
         }
+        else if (splitter[0] == "--HardwareSpec" || splitter[0] == "-s")
+        {
+            const DK::DKString& hardwareSpecValue = splitter[1];
+            if (hardwareSpecValue == "Low")
+                hardwareSpec = DK::HardwareSpec::Low;
+            else if (hardwareSpecValue == "Medium")
+                hardwareSpec = DK::HardwareSpec::Medium;
+            else if (hardwareSpecValue == "High")
+                hardwareSpec = DK::HardwareSpec::High;
+            else
+            {
+                LocalFree(arguments);
+                MessageBoxW(nullptr, L"--HardwareSpec(-s)에는 Low, Medium, High 중 하나를 지정하세요.", L"DuckingEngine 경고", MB_OK | MB_ICONWARNING);
+                return -1;
+            }
+        }
         else
         {
             LocalFree(arguments);
@@ -118,7 +136,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE prevInstance, PSTR cmdLine, in
     LocalFree(arguments);
 
 	DK::Application* application = dk_new DK::Application;
-	DK::ApplicationInitializeData data(hInstance, true, width, height, false, levelPath);
+	const DK::ApplicationInitializeData data(hInstance, true, width, height, false, levelPath, hardwareSpec);
 	if (application->initialize(data) == false)
 	{
         return -1;

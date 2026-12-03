@@ -39,6 +39,8 @@ msbuild .\DuckingEngine_v0002.sln /restore /p:RestorePackagesConfig=true /p:Conf
 
 Forest Valley는 저장소에 포함된 [PracticeTerrain 지형](Resource/Scenes/PracticeTerrain/Cooked/Sections_2048/terrain.xml)을 읽습니다. 높이맵으로부터 지형을 다시 생성하는 절차는 [TerrainCooker 문서](Tools/TerrainCooker/README.md)를 참고합니다.
 
+실행 인자는 `--이름=값`으로 지정하고, 한 글자 약어는 `-약어=값`으로 지정합니다. `--HardwareSpec="Low"` 또는 `-s="Low"`를 추가하면 대기 렌더링이 `Low`로 시작합니다. `Medium`, `High`, 인자 생략 시에는 `Production`으로 시작합니다.
+
 실행 후 `Inspector`에서 대기·조명·이미지 설정을 조절할 수 있습니다. `F1`은 UI를 숨기거나 표시합니다.
 
 `Scenes/ForestValley.xml`은 8.192km PracticeTerrain 높이에 맞춘 식생 배치 XML을 읽습니다. 초지 잔디 배치 맵의 R 채널은 밀도, 알파 채널은 풀 높이 배율입니다. `HeightMaskStrength`는 알파 채널의 적용 강도이며 기본값은 0입니다. `AlbedoScale`은 절차적 풀의 알베도 배율이며 기본값은 1입니다.

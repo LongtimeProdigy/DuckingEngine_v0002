@@ -11,6 +11,13 @@ namespace DK
 	class GameModule;
 	class SceneManager;
 
+	enum class HardwareSpec : uint8
+	{
+		Low,
+		Medium,
+		High
+	};
+
 	class DuckingEngine
 	{
 	private:
@@ -23,7 +30,7 @@ namespace DK
 		DuckingEngine();
 		~DuckingEngine();
 
-		bool Initialize(HWND hwnd, int width, int height, const DKString& levelPath);
+		bool Initialize(HWND hwnd, int width, int height, const DKString& levelPath, HardwareSpec hardwareSpec);
 
 		void Update(const float deltaTime);
 		void Render(const float deltaTime);

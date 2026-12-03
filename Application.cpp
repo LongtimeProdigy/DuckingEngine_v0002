@@ -116,7 +116,7 @@ namespace DK
 
 		const int clientWidth = clientRect.right - clientRect.left;
 		const int clientHeight = clientRect.bottom - clientRect.top;
-		if (DuckingEngine::getInstance().Initialize(_hwnd, clientWidth, clientHeight, data._levelPath) == false)
+		if (DuckingEngine::getInstance().Initialize(_hwnd, clientWidth, clientHeight, data._levelPath, data._hardwareSpec) == false)
 		{
 			DK_ASSERT_LOG(false, "Engine Initialize - Failed");
 			return false;

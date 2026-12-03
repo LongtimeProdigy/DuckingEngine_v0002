@@ -81,7 +81,7 @@ namespace DK
 	{
 	}
 
-	bool DuckingEngine::Initialize(HWND hwnd, int width, int height, const DKString& levelPath)
+	bool DuckingEngine::Initialize(HWND hwnd, int width, int height, const DKString& levelPath, HardwareSpec hardwareSpec)
 	{
 		if (InputModule::InitializePCController() == false) 
 			return false;
@@ -103,7 +103,7 @@ namespace DK
 		// Camera 정보가 필요하기 때문에 이 곳에서 SceneConstantBuffer를 생성합니다.
 		// #todo- 어차피 매프레임 업데이트하기 때문에 굳이 이렇게 할 필요는 없음.. PreRender직후 바로 업데이트하기 때문
 		_sceneRenderer = dk_new SceneRenderer;
-		if (_sceneRenderer->initialize() == false) 
+		if (_sceneRenderer->initialize(hardwareSpec) == false)
 			return false;
 
 		_raytracingRenderer = dk_new RaytracingRenderer;
