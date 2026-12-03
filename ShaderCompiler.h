@@ -52,12 +52,28 @@ namespace DK
 	public:
 		explicit ShaderCompiler(const D3D_SHADER_MODEL shaderModel);
 
-		const bool compileShader(const char* shaderPath, const char* entry, const ShaderType shaderType, const DKVector<DKString>& defines, RenderResourcePtr<IDxcBlob>& shader, D3D12_SHADER_BYTECODE& outShader, DKVector<ShaderResourceReflection>& outResources, uint32* outThreadGroupSize = nullptr);
+		bool loadShader(const char* shaderPath, const char* entry, ShaderType shaderType, const DKVector<DKString>& defines, RenderResourcePtr<IDxcBlob>& outShader, D3D12_SHADER_BYTECODE& outBytecode, DKVector<ShaderResourceReflection>& outResources, uint64& outShaderHash, uint32* outThreadGroupSize = nullptr);
+#if defined(_DK_DEBUG_)
+		static uint64 hashBindingLayout(const DKVector<ShaderResourceReflection>& resources);
+#endif
 
 	private:
+		struct CompiledShader
+		{
+			RenderResourcePtr<IDxcBlob> _dxil;
+			RenderResourcePtr<IDxcBlob> _reflection;
+			uint64 _hash = 0;
+		};
+
+		bool readCache(const DKString& path, uint64 sourceHash, CompiledShader& shader);
+		void writeCache(const DKString& path, uint64 sourceHash, CompiledShader& shader) const;
+		bool readReflection(const char* shaderPath, ShaderType shaderType, CompiledShader& shader, DKVector<ShaderResourceReflection>& outResources, uint32* outThreadGroupSize);
+
 		bool _initialized = false;
 		D3D_SHADER_MODEL _shaderModel;
 		RenderResourcePtr<IDxcUtils> _utils = nullptr;
 		RenderResourcePtr<IDxcCompiler3> _compiler3 = nullptr;
+		DKString _cacheDirectory;
+		uint64 _compilerHash = 0;
 	};
 }

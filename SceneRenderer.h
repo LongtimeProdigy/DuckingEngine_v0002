@@ -77,6 +77,7 @@ namespace DK
 		RenderPass* _surfaceBouncePass = nullptr;
 		RenderPass* _skyLightingPass = nullptr;
 		RenderPass* _oceanPass = nullptr;
+		bool _oceanInitialSpectrumValid = false;
 		RenderPass* _gbufferResolvePass = nullptr;
 		RenderPass* _atmospherePass = nullptr;
 		RenderPass* _bloomHorizontalPass = nullptr;

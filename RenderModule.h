@@ -167,6 +167,8 @@ namespace DK
 
 #if defined(_DK_DEBUG_)
 		CreateInfo _createInfo;
+		DKVector<uint64> _shaderHashes;
+		uint64 _shaderBindingLayoutHash = 0;
 #endif
 
 		Type _type = Type::COUNT;
@@ -620,7 +622,7 @@ do{ \
 
 		bool createRenderPass(ShaderCompiler& shaderCompiler, const DKString& renderPassName, RenderPass::CreateInfo&& renderPassCreateInfo);
 #if defined(_DK_DEBUG_)
-		const bool reloadShader();
+		bool reloadShader(DKHashSet<const RenderPass*>& outChangedPasses);
 		void ReportLiveObjects() const;
 
 		class GpuTimingScope
@@ -712,7 +714,7 @@ do{ \
 		void beginRenderPass(RenderPass& pass, const RenderPassBinding& binding);
 		void bindRenderPassTargets(const RenderPassTargets& targets, RenderPassLoadAction load, DXGI_FORMAT depthFormat);
 		bool createRootSignature(const Pipeline::CreateInfo& createInfo, const DKVector<ShaderResourceReflection>& resources, Pipeline& inoutPipeline);
-		bool createPipelineObjectState(ShaderCompiler& shaderCompiler, const Pipeline::CreateInfo& pipelineCreateInfo, Pipeline& inoutPipeline);
+		bool createPipelineObjectState(ShaderCompiler& shaderCompiler, const Pipeline::CreateInfo& pipelineCreateInfo, Pipeline& inoutPipeline, const Pipeline* previous = nullptr);
 		bool createShaderBindingTable(const Pipeline::CreateInfo& createInfo, RaytracingPipelineData& pipeline);
 
 		const bool allocateTextureSRV(ITexture& texture);

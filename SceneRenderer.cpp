@@ -1131,10 +1131,34 @@ namespace DK
 
 #if defined(_DK_DEBUG_)
 		static bool gIsReload = false;
+		static const char* shaderReloadStatus = nullptr;
 		if (gIsReload)
 		{
-			renderModule.reloadShader();
-			_cloudNoiseValid = false;
+			DKHashSet<const RenderPass*> changedPasses;
+			if (renderModule.reloadShader(changedPasses))
+			{
+				shaderReloadStatus = changedPasses.empty() ? "No pipeline changes" : "Shaders reloaded";
+				const bool cloudNoiseChanged = changedPasses.count(_cloudNoisePass) != 0;
+				const bool cloudShadowsChanged = cloudNoiseChanged || changedPasses.count(_cloudShadowPass) != 0;
+				const bool transmittanceChanged = changedPasses.count(_transmittancePass) != 0;
+				const bool multipleScatteringChanged = transmittanceChanged || changedPasses.count(_multipleScatteringPass) != 0;
+				const bool surfaceTransportChanged = cloudShadowsChanged || transmittanceChanged || changedPasses.count(_surfaceBouncePass) != 0 || changedPasses.count(_mainGeometryPass) != 0;
+
+				if (cloudNoiseChanged)
+					_cloudNoiseValid = false;
+				if (transmittanceChanged)
+					_atmosphereLutValid = false;
+				if (multipleScatteringChanged)
+					_multipleScatteringValid = false;
+				if (surfaceTransportChanged)
+					_surfaceTransportValid = false;
+				if (multipleScatteringChanged || surfaceTransportChanged || changedPasses.count(_skyLightingPass) != 0)
+					_skyLightingValid = false;
+				if (changedPasses.count(_oceanPass) != 0)
+					_oceanInitialSpectrumValid = false;
+			}
+			else
+				shaderReloadStatus = "Shader reload failed. See debug output.";
 			gIsReload = false;
 		}
 #endif
@@ -1429,12 +1453,9 @@ namespace DK
 					{
 #if defined(_DK_DEBUG_)
 						if (ImGui::Button("Reload shaders"))
-                        {
-                            gIsReload = true;
-                            _atmosphereLutValid = false;
-                            _skyLightingValid = false;
-                            _surfaceTransportValid = false;
-                        }
+							gIsReload = true;
+						if (shaderReloadStatus != nullptr)
+							ImGui::TextUnformatted(shaderReloadStatus);
 #endif
 						const float3& position = Camera::gMainCamera->get_worldTransform().get_translation();
 						float3 rotation;
@@ -2260,8 +2281,7 @@ namespace DK
 			ITextureRef sourceTexture = ocean._ht[ocean._currentReadTextureIndex * kFrameCount];
 			ITextureRef targetTexture = ocean._ht[ocean._currentReadTextureIndex * kFrameCount + 1];
 
-			static bool initial = false;
-			if (initial == false)
+			if (_oceanInitialSpectrumValid == false)
 			{
 				startPipeline("InitialSpectrum");
 				{
@@ -2273,7 +2293,7 @@ namespace DK
 
 				renderModule.resourceBarrierTransition(ocean._h0[0], D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
 
-				initial = true;
+				_oceanInitialSpectrumValid = true;
 			}
 
 			startPipeline("UpdateSpectrum");

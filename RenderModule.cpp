@@ -1208,7 +1208,7 @@ namespace DK
 		RenderResourcePtr<ID3DBlob> signature = signatureBlob;
 		if (FAILED(hr))
 		{
-			DK_ASSERT_LOG(false, "Root signature serialization failed: %s", errorBlob != nullptr ? static_cast<const char*>(errorBlob->GetBufferPointer()) : "No diagnostics");
+			DK_LOG("Root signature serialization failed: %s", errorBlob != nullptr ? static_cast<const char*>(errorBlob->GetBufferPointer()) : "No diagnostics");
 			return false;
 		}
 
@@ -1216,7 +1216,7 @@ namespace DK
 		hr = _device->CreateRootSignature(0, signature->GetBufferPointer(), static_cast<uint32>(signature->GetBufferSize()), IID_PPV_ARGS(&rootSignature));
 		if (FAILED(hr))
 		{
-			DK_ASSERT_LOG(false, "Root signature creation failed");
+			DK_LOG("Root signature creation failed (HRESULT 0x%08X).", static_cast<uint32>(hr));
 			return false;
 		}
 
@@ -1248,9 +1248,39 @@ namespace DK
 		DK_ASSERT_LOG(false, "Ptimitive정보가 올바르지 않습니다. pipeline이 작동되지 않을테니 반드시 확인이 필요합니다.");
 		return D3D12_PRIMITIVE_TOPOLOGY_TYPE_UNDEFINED;
 	}
-	bool RenderModule::createPipelineObjectState(ShaderCompiler& shaderCompiler, const Pipeline::CreateInfo& pipelineCreateInfo, Pipeline& inoutPipeline)
+	bool RenderModule::createPipelineObjectState(ShaderCompiler& shaderCompiler, const Pipeline::CreateInfo& pipelineCreateInfo, Pipeline& inoutPipeline, const Pipeline* previous)
 	{
 		DKVector<ShaderResourceReflection> pipelineResources;
+#if defined(_DK_DEBUG_)
+		inoutPipeline._createInfo = pipelineCreateInfo;
+#endif
+		const auto loadShader = [&](const char* path, const char* entry, ShaderType type, RenderResourcePtr<IDxcBlob>& shader, D3D12_SHADER_BYTECODE& bytecode, uint32* threadGroupSize = nullptr)
+		{
+			uint64 shaderHash = 0;
+			if (shaderCompiler.loadShader(path, entry, type, pipelineCreateInfo._defines, shader, bytecode, pipelineResources, shaderHash, threadGroupSize) == false)
+				return false;
+
+#if defined(_DK_DEBUG_)
+			inoutPipeline._shaderHashes.push_back(shaderHash);
+#endif
+			return true;
+		};
+
+		const auto prepareRootSignature = [&]()
+		{
+#if defined(_DK_DEBUG_)
+			if (previous != nullptr && inoutPipeline._shaderHashes == previous->_shaderHashes)
+				return true;
+
+			inoutPipeline._shaderBindingLayoutHash = ShaderCompiler::hashBindingLayout(pipelineResources);
+			if (previous != nullptr && inoutPipeline._shaderBindingLayoutHash != previous->_shaderBindingLayoutHash)
+			{
+				DK_LOG("Shader reload changed the resource layout or a fixed binding in %s. Rebuild the dependent resources by restarting the engine.", pipelineCreateInfo._pipelineName.c_str());
+				return false;
+			}
+#endif
+			return createRootSignature(pipelineCreateInfo, pipelineResources, inoutPipeline);
+		};
 
 		if (pipelineCreateInfo._vertexShaderPath.empty() == false)
 		{
@@ -1264,25 +1294,27 @@ namespace DK
 
 			D3D12_SHADER_BYTECODE vertexShaderView = {};
 			RenderResourcePtr<IDxcBlob> vertexShader = nullptr;
-			bool success = shaderCompiler.compileShader(
+			bool success = loadShader(
 				pipelineCreateInfo._vertexShaderPath.c_str(), pipelineCreateInfo._vertexShaderEntry.c_str(),
-				ShaderType::VertexShader, pipelineCreateInfo._defines,
-				vertexShader, vertexShaderView, pipelineResources
+				ShaderType::VertexShader,
+				vertexShader, vertexShaderView
 			);
 			if (success == false)
 				return false;
 			D3D12_SHADER_BYTECODE pixelShaderView = {};
 			RenderResourcePtr<IDxcBlob> pixelShader = nullptr;
-			success = shaderCompiler.compileShader(
+			success = loadShader(
 				pipelineCreateInfo._pixelShaderPath.c_str(), pipelineCreateInfo._pixelShaderEntry.c_str(),
-				ShaderType::PixelShader, pipelineCreateInfo._defines,
-				pixelShader, pixelShaderView, pipelineResources
+				ShaderType::PixelShader,
+				pixelShader, pixelShaderView
 			);
 			if (success == false)
 				return false;
 
-			if (createRootSignature(pipelineCreateInfo, pipelineResources, inoutPipeline) == false)
+			if (prepareRootSignature() == false)
 				return false;
+			if (inoutPipeline._rootSignature.get() == nullptr)
+				return true;
 
 			DKVector<D3D12_INPUT_ELEMENT_DESC> inputLayout;
 			inputLayout.reserve(pipelineCreateInfo._layout.size());
@@ -1380,13 +1412,12 @@ namespace DK
 			HRESULT hr = _device->CreateGraphicsPipelineState(&psoDesc, IID_PPV_ARGS(&pso));
 			if (SUCCEEDED(hr) == false)
 			{
-				DK_ASSERT_LOG(false, "Pipeline State Object 생성에 실패");
+				DK_LOG("Graphics PSO creation failed (HRESULT 0x%08X).", static_cast<uint32>(hr));
 				return false;
 			}
 
 			inoutPipeline._pipelineStateObject = pso;
 #if defined(_DK_DEBUG_)
-			inoutPipeline._createInfo = pipelineCreateInfo;
 			inoutPipeline._pipelineStateObject->SetName(StringUtil::convertCtoWC(inoutPipeline._createInfo._pipelineName.c_str()).c_str());
 #endif
 		}
@@ -1398,16 +1429,18 @@ namespace DK
 			RenderResourcePtr<IDxcBlob> computeShader = nullptr;
 			uint32 threadGroupSize[3] = {};
 
-			bool success = shaderCompiler.compileShader(
+			bool success = loadShader(
 				pipelineCreateInfo._computeShaderPath.c_str(), pipelineCreateInfo._computeShaderEntry.c_str(),
-				ShaderType::ComputeShader, pipelineCreateInfo._defines,
-				computeShader, computeShaderView, pipelineResources, threadGroupSize
+				ShaderType::ComputeShader,
+				computeShader, computeShaderView, threadGroupSize
 			);
 			if (success == false)
 				return false;
 
-			if (createRootSignature(pipelineCreateInfo, pipelineResources, inoutPipeline) == false)
+			if (prepareRootSignature() == false)
 				return false;
+			if (inoutPipeline._rootSignature.get() == nullptr)
+				return true;
 
 			D3D12_COMPUTE_PIPELINE_STATE_DESC cpsoDesc = {};
 			cpsoDesc.pRootSignature = inoutPipeline._rootSignature.get();
@@ -1421,13 +1454,12 @@ namespace DK
 			HRESULT hr = _device->CreateComputePipelineState(&cpsoDesc, IID_PPV_ARGS(&pso));
 			if (FAILED(hr))
 			{
-				DK_ASSERT_LOG(false, "Compute Pipeline State Object 생성 실패");
+				DK_LOG("Compute PSO creation failed (HRESULT 0x%08X).", static_cast<uint32>(hr));
 				return false;
 			}
 
 			inoutPipeline._pipelineStateObject = pso;
 #if defined(_DK_DEBUG_)
-			inoutPipeline._createInfo = pipelineCreateInfo;
 			inoutPipeline._pipelineStateObject->SetName(StringUtil::convertCtoWC(inoutPipeline._createInfo._pipelineName.c_str()).c_str());
 #endif
 
@@ -1439,9 +1471,6 @@ namespace DK
 			if (supportsRaytracing() == false)
 			{
 				inoutPipeline._type = Pipeline::Type::RAYTRACING;
-#if defined(_DK_DEBUG_)
-				inoutPipeline._createInfo = pipelineCreateInfo;
-#endif
 				return true;
 			}
 			if (pipelineCreateInfo._raygenEntry.empty() || pipelineCreateInfo._missEntry.empty() ||
@@ -1467,10 +1496,10 @@ namespace DK
 			DKVector<DKVector<D3D12_EXPORT_DESC>> exportDesc;
 			{
 				D3D12_SHADER_BYTECODE raygenShaderView = {};
-				const bool success = shaderCompiler.compileShader(
+				const bool success = loadShader(
 					pipelineCreateInfo._raygenShaderPath.c_str(), "",
-					ShaderType::Raytracing, pipelineCreateInfo._defines,
-					raygenShaderBlob, raygenShaderView, pipelineResources
+					ShaderType::Raytracing,
+					raygenShaderBlob, raygenShaderView
 				);
 				if (success == false)
 					return false;
@@ -1502,10 +1531,10 @@ namespace DK
 			else
 			{
 				D3D12_SHADER_BYTECODE missShaderView = {};
-				const bool success = shaderCompiler.compileShader(
+				const bool success = loadShader(
 					pipelineCreateInfo._missShaderPath.c_str(), "",
-					ShaderType::Raytracing, pipelineCreateInfo._defines,
-					missShaderBlob, missShaderView, pipelineResources
+					ShaderType::Raytracing,
+					missShaderBlob, missShaderView
 				);
 				if (success == false)
 					return false;
@@ -1547,10 +1576,10 @@ namespace DK
 			else
 			{
 				D3D12_SHADER_BYTECODE cloesetShaderView = {};
-				const bool success = shaderCompiler.compileShader(
+				const bool success = loadShader(
 					pipelineCreateInfo._closestShaderPath.c_str(), "",
-					ShaderType::Raytracing, pipelineCreateInfo._defines,
-					cloesetShaderBlob, cloesetShaderView, pipelineResources
+					ShaderType::Raytracing,
+					cloesetShaderBlob, cloesetShaderView
 				);
 				if (success == false)
 					return false;
@@ -1575,8 +1604,10 @@ namespace DK
 			for (uint32 i = 0; i < libCount; ++i)
 				libraryDesc[i].pExports = exportDesc[i].data();
 
-			if (createRootSignature(pipelineCreateInfo, pipelineResources, inoutPipeline) == false)
+			if (prepareRootSignature() == false)
 				return false;
+			if (inoutPipeline._rootSignature.get() == nullptr)
+				return true;
 
 			// HitGroup
 			D3D12_HIT_GROUP_DESC hitGroup = {};
@@ -1631,7 +1662,7 @@ namespace DK
 			HRESULT hr = _device->CreateStateObject(&stateObjectDesc, IID_PPV_ARGS(&pso));
 			if (FAILED(hr))
 			{
-				DK_ASSERT_LOG(false, "Failed Raytracing CreateStateObject");
+				DK_LOG("Raytracing PSO creation failed (HRESULT 0x%08X).", static_cast<uint32>(hr));
 				return false;
 			}
 			inoutPipeline._raytracing._stateObject = pso;
@@ -1648,7 +1679,6 @@ namespace DK
 			if (createShaderBindingTable(pipelineCreateInfo, inoutPipeline._raytracing) == false)
 				return false;
 #if defined(_DK_DEBUG_)
-			inoutPipeline._createInfo = pipelineCreateInfo;
 			inoutPipeline._raytracing._stateObject->SetName(StringUtil::convertCtoWC(inoutPipeline._createInfo._pipelineName.c_str()).c_str());
 #endif
 		}
@@ -1800,32 +1830,53 @@ namespace DK
 #pragma endregion
 
 #if defined(_DK_DEBUG_)
-	const bool RenderModule::reloadShader()
+	bool RenderModule::reloadShader(DKHashSet<const RenderPass*>& outChangedPasses)
 	{
 		EnsureMainThread();
-		// Called before recording any pipeline bindings for the new frame.
+		outChangedPasses.clear();
 		if (gCurrentBindedRenderPass != nullptr || gCurrentBindedPipeline != nullptr)
 			return false;
-		ShaderCompiler shaderCompiler(_shaderModel);
-		DKVector<DKPair<Pipeline*, Pipeline>> replacements;
 
-		for (DKHashMap<uint64, RenderPass>::iterator iter = _renderPassMap.begin(); iter != _renderPassMap.end(); ++iter)
+		struct PipelineReplacement
 		{
-			for (DKHashMap<uint64, Pipeline>::iterator pipelineIter = iter->second._pipelineMap.begin(); pipelineIter != iter->second._pipelineMap.end(); ++pipelineIter)
+			RenderPass* _pass;
+			Pipeline* _target;
+			Pipeline _pipeline;
+		};
+		ShaderCompiler shaderCompiler(_shaderModel);
+		DKVector<PipelineReplacement> replacements;
+
+		for (DKHashMap<uint64, RenderPass>::value_type& pass : _renderPassMap)
+		{
+			for (DKHashMap<uint64, Pipeline>::value_type& entry : pass.second._pipelineMap)
 			{
+				Pipeline& pipeline = entry.second;
 				Pipeline replacement;
-				if (createPipelineObjectState(shaderCompiler, pipelineIter->second._createInfo, replacement) == false)
+				if (createPipelineObjectState(shaderCompiler, pipeline._createInfo, replacement, &pipeline) == false)
 					return false;
-				replacements.push_back(DKPair<Pipeline*, Pipeline>(&pipelineIter->second, DK::move(replacement)));
+
+				if (replacement._rootSignature.get() != nullptr)
+					replacements.push_back({ &pass.second, &pipeline, DK::move(replacement) });
 			}
 		}
 
+		if (replacements.empty())
+		{
+			DK_LOG("Shader reload: no pipeline changes");
+			return true;
+		}
+
 		waitAllGPU();
-		for (DKPair<Pipeline*, Pipeline>& replacement : replacements)
-			*replacement.first = DK::move(replacement.second);
+		for (PipelineReplacement& replacement : replacements)
+		{
+			outChangedPasses.insert(replacement._pass);
+			*replacement._target = DK::move(replacement._pipeline);
+		}
 
-		DuckingEngine::getInstance().GetRaytracingRendererWritable().resetAccumulation();
+		if (outChangedPasses.count(findRenderPass("PathTracing")) != 0)
+			DuckingEngine::getInstance().GetRaytracingRendererWritable().resetAccumulation();
 
+		DK_LOG("Shader reload: %zu pipelines replaced", replacements.size());
 		return true;
 	}
 
