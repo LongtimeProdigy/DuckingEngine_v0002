@@ -12,6 +12,21 @@
 // 태양 방향 적분 비용을 제한하면서 구름 입구 근처에는 제곱 간격으로 샘플을 집중시킨다.
 static const uint cloudSunStepCount = 8u;
 
+// 구름 입자의 Henyey-Greenstein 위상함수 값 [1/sr]
+float cloudPhase(float mu, float anisotropy)
+{
+    const float denominator = 1.0f + anisotropy * anisotropy - 2.0f * anisotropy * mu;
+    return (1.0f - anisotropy * anisotropy) / (4.0f * PI * denominator * sqrt(denominator));
+}
+
+// 구름 산란 깊이 1당 시선 방향으로 나가는 태양광 비율 [1/sr]. 단일 산란에 넓은 위상과 완화된 소광(exp(-0.35τ) = T^0.35)의 고차 산란 근사를 더한다.
+float cloudSunScatteringPhase(float mu, float cloudSunTransmittance)
+{
+    const float singleScattering = cloudPhase(mu, 0.8f) * cloudSunTransmittance;
+    const float multipleScattering = 0.35f * cloudPhase(mu, 0.35f) * pow(cloudSunTransmittance, 0.35f);
+    return singleScattering + multipleScattering;
+}
+
 // 광선의 [0, rayEnd]에서 구름층 윗면 안쪽 구간을 구하고, 아랫면 안쪽 구간을 뺀다.
 // 한 구름층을 앞뒤로 통과할 때 .xy는 가까운 구간, .zw는 먼 구간의 시작·끝 거리(m)이다.
 // 거리는 origin 기준이며 시작과 끝이 같으면 빈 구간이다.
@@ -33,6 +48,7 @@ float4 cloudRayIntervals(float3 origin, float3 direction, float rayEnd)
     return float4(outer.x, inner.x, min(inner.x + inner.y, end), end);
 }
 
+// 월드 위치의 구름 밀도(0~1): 높이 프로파일 × shape 노이즈를 coverage로 문턱 처리한 뒤 detail 노이즈로 침식한다.
 float cloudDensity(float3 positionRelative, float height)
 {
     const float heightRatio = (height - _cloudBaseHeight) / (_cloudTopHeight - _cloudBaseHeight);
@@ -45,11 +61,15 @@ float cloudDensity(float3 positionRelative, float height)
     if (coverage <= 0.0f)
         return 0.0f;
 
-    // 층적운은 낮고 넓게 유지하고, 적운은 위쪽까지 밀도가 완만하게 줄어들도록 한다.
+    // smoothstep(0.0f, 0.12f, heightRatio): 앞 인자는 바닥에서 12% 높이까지 0→1로 오르고
+    // smoothstep(lerp(0.36f, 0.64f, weather.y): k = 0이면 r = 0.36~0.64에서 끝나는 낮은 층적운
+    // lerp(0.64f, 1.0f, weather.y): k = 1이면 r = 0.64~1.0까지 가는 적운
     const float profile = smoothstep(0.0f, 0.12f, heightRatio) * (1.0f - smoothstep(lerp(0.36f, 0.64f, weather.y), lerp(0.64f, 1.0f, weather.y), heightRatio));
+    
     const float3 cloudPosition = float3(worldXZ.x, height - _cloudBaseHeight, worldXZ.y);
     const Texture3D<float4> noise = getTexture3D(_cloudNoiseIndex);
     const float shape = noise.SampleLevel(bilinearRepeatSampler, cloudPosition / _cloudShapePeriod, 0.0f).r;
+
     const float baseDensity = saturate((shape * profile - (1.0f - coverage)) / coverage);
     if (baseDensity <= 0.0f)
         return 0.0f;

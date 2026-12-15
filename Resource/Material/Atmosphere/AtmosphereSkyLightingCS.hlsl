@@ -2,6 +2,7 @@
 #include "Atmosphere/AtmosphereSkyLighting.hlsl"
 #include "Atmosphere/AtmosphereSurfaceBounce.hlsl"
 #include "Atmosphere/AtmosphereMultipleScattering.hlsl"
+#include "Atmosphere/AtmosphereClouds.hlsl"
 
 // 하늘 광선 적분과 환경광 필터의 고정 품질 예산이다. 분할 위치와 가중치도 같은 개수를 사용한다.
 #define SKY_RADIANCE_STEP_COUNT 64u
@@ -24,6 +25,7 @@ void CSRadiance(uint3 id : SV_DispatchThreadID)
 {
     // 현재 카메라 위치에서 모든 방향을 바라봤을 때, 대기로부터 들어오는 빛을 계산해 환경 맵에 저장하는 함수 (카메라 위치가 물리적으로 특별해서가 아니라, 주변 장면을 대표하는 환경광 프로브 위치로 선택한 것)
     // 태양 직접광의 산란 + 지표에서 반사된 빛의 산란 + 대기에서 이미 산란된 빛의 추가 산란(MS) + 구간 내부 감쇠까지 고려하는 적분 가중치(weight)
+    // 구름은 화면 대기(Atmosphere.hlsl)와 같은 소멸·산란·태양 차폐 모델로 함께 적분한다.
 
     if (id.x >= SKY_WIDTH || id.y >= SKY_HEIGHT) 
         return;
@@ -49,7 +51,10 @@ void CSRadiance(uint3 id : SV_DispatchThreadID)
             const float3 cameraRelativePosition = dir * (hit.x + 0.5f * (a + b));
             const float height = atmosphereHeight(cameraRelativePosition);
             const float4 density = atmosphereDensity(height);
-            const float3 sigma = atmosphereOpticalExtinction(density);
+            // 구름 노이즈 텍스처는 구름이 켜져 있을 때만 생성되므로 꺼져 있으면 샘플링하지 않는다.
+            const float cloudExtinction = _cloudEnabled != 0u ? cloudDensity(cameraRelativePosition, height) * _cloudExtinction : 0.0f;
+            const float cloudScattering = cloudExtinction * _cloudScatteringAlbedo;
+            const float3 sigma = atmosphereOpticalExtinction(density) + cloudExtinction;
             GPUASSERT(all(isfinite(sigma)) && all(sigma >= 0.0f));
             const float3 tau = sigma * width;
             const float3 transmittance = exp(-tau);
@@ -57,14 +62,17 @@ void CSRadiance(uint3 id : SV_DispatchThreadID)
 
             const float sunRadialProjection = atmosphereRadialProjection(cameraRelativePosition, sunDir, height);
             const float sunVisibility = evaluateSurfaceSunVisibility(cameraRelativePosition, false);
+            const float cloudSunTransmittance = sampleCloudSunTransmittance(cameraRelativePosition, height, sunDir);
+            const float3 isotropicScattering = betaR * density.x + betaM * density.y + cloudScattering;
             const float3 source = 
                 atmosphereSunIrradiance()                                   // 태양의 밝기
                 * getSunTransmittance(cameraRelativePosition, sunDir)       // 태양에서 p까지의 투과율
                 * sunVisibility                                            // 지오메트리에 의한 직접 태양광 가시도
-                * (betaR * density.x * phaseR + betaM * density.y * phaseM) // 위상함수 ... 여기까지가 direct
+                * ((betaR * density.x * phaseR + betaM * density.y * phaseM) * cloudSunTransmittance     // 구름 그림자를 받은 기체 산란
+                   + cloudScattering * cloudSunScatteringPhase(mu, cloudSunTransmittance))              // 구름 산란 ... 여기까지가 direct
                 + atmosphereSurfaceBounce(cameraRelativePosition)           // 태양의 표면 반사광
-                * (betaR * density.x + betaM * density.y) / (4.0f * PI)     // SurfaceBounce는 방향별 정보가 없기 떄문에 등방성 위상함수를 사용(등방성 위상함수(4/PI))
-                + atmosphereMultipleIncident(height, sunRadialProjection) * (betaR * density.x + betaM * density.y);    // 대기에서 산란된 빛의 양
+                * isotropicScattering / (4.0f * PI)                        // SurfaceBounce는 방향별 정보가 없기 떄문에 등방성 위상함수를 사용(등방성 위상함수(4/PI))
+                + atmosphereMultipleIncident(height, sunRadialProjection) * isotropicScattering;    // 대기에서 산란된 빛의 양
             radiance += T * source * transmittanceIntegral;
             T *= transmittance;
 

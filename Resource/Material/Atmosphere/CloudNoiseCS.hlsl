@@ -9,7 +9,7 @@ cbuffer CloudNoiseOutputConstants : register(b2)
 
 float3 cloudCellRandom(int3 cell, uint count)
 {
-    uint3 value = uint3(cell) & (count - 1u);
+    uint3 value = uint3(cell) & (count - 1u);   // count가 2의 거듭제곱이므로 이 연산은 cell mod count와 같다.
     // 반복 경계에서 이어지도록 격자 좌표를 감싼 뒤 PCG3D 해시를 계산한다.
     value = value * 1664525u + 1013904223u;
     value.x += value.y * value.z;
@@ -40,7 +40,8 @@ float cloudPerlin(float3 uvw, uint count)
         const float3 cornerWeight = lerp(1.0f - weight, weight, float3(offset));                        // 1.0f - weight는 옆 cell끼리 이어질 수 있도록 하는 처리 (바로 주변 cell은 weight를 사용하므로 경계면 uvw는 같은 수치를 지닐 수 있음)
         value += cornerWeight.x * cornerWeight.y * cornerWeight.z * cornerContribution;
     }
-    return saturate(0.5f + value);
+
+    return saturate(0.5f + value);  // 결과는 대략 −0.5~0.5이므로 0.5를 더해 0~1로 옮긴다.
 }
 // 보로노이 노이즈, position 근처 9개 꼭짓점에서 최소길이를 뽑는 알고리즘, count값이 클수록 패턴이 촘촘해짐
 float cloudWorley(float3 uvw, uint count)
@@ -85,7 +86,7 @@ void CSVolume(uint3 id : SV_DispatchThreadID)
 
     const float perlin = 0.65f * lowPerlin + 0.25f * midPerlin + 0.10f * highPerlin;
     const float worley = 0.7f * lowWorley + 0.3f * midWorley;
-    const float shape = lerp(worley, 1.0f, perlin);
+    const float shape = lerp(worley, 1.0f, perlin); // shape = W + P(1 - W)
     const float detail = 0.7f * midWorley + 0.3f * highWorley;
     getTexture3DRW(_cloudNoiseUav)[id] = float4(shape, detail, 0.0f, 0.0f);
 }
@@ -100,8 +101,10 @@ void CSWeather(uint2 id : SV_DispatchThreadID)
     const float3 coverageUVW = float3(uv, 0.31f);
     const float3 typeUVW = float3(uv.yx, 0.71f);
     const float lowCoverage = 0.65f * cloudPerlin(coverageUVW, DK_CLOUD_LOW_FREQUENCY_CELL_COUNT);
+    const float midCoverage = 0.65f * cloudPerlin(coverageUVW, DK_CLOUD_MID_FREQUENCY_CELL_COUNT);
+    const float highCoverage = 0.65f * cloudPerlin(coverageUVW, DK_CLOUD_HIGH_FREQUENCY_CELL_COUNT);
     // 값이 높을수록 3D 형태 패턴에서 더 많은 부분이 구름 밀도로 남습니다.
-    const float coverage = lowCoverage + 0.25f * cloudPerlin(coverageUVW, DK_CLOUD_MID_FREQUENCY_CELL_COUNT) + 0.10f * cloudPerlin(coverageUVW, DK_CLOUD_HIGH_FREQUENCY_CELL_COUNT);
+    const float coverage = lowCoverage + 0.25f * midCoverage + 0.10f * highCoverage;
     // 값이 낮으면 위쪽 밀도가 일찍 줄고, 높으면 더 높은 곳까지 구름이 남습니다.
     const float type = cloudPerlin(typeUVW, DK_CLOUD_LOW_FREQUENCY_CELL_COUNT);
     getTextureRW(_cloudWeatherUav)[id] = float4(smoothstep(0.30f, 0.68f, coverage), smoothstep(0.24f, 0.64f, type), 0.0f, 0.0f);

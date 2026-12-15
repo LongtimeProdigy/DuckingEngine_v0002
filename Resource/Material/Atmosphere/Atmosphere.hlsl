@@ -69,11 +69,6 @@ AtmosphereSegment composeAtmosphereIntervals(AtmosphereSegment nearPart, Atmosph
     return result;
 }
 
-float cloudPhase(float mu, float anisotropy)
-{
-    const float denominator = 1.0f + anisotropy * anisotropy - 2.0f * anisotropy * mu;
-    return (1.0f - anisotropy * anisotropy) / (4.0f * PI * denominator * sqrt(denominator));
-}
 // 구간 중점의 밀도와 조명으로 구간 전체의 투과율과 카메라 방향 산란광을 근사한다.
 AtmosphereSegment evaluateAtmosphereInterval(const AtmosphereRay ray, float2 interval, bool integrateClouds = false)
 {
@@ -115,16 +110,12 @@ AtmosphereSegment evaluateAtmosphereInterval(const AtmosphereRay ray, float2 int
             const float2 planetHit = rayPlanetSphere(_densityReferenceRadius, samplePoint, ray._sunDirection);
             if (planetHit.y > 0.0f && planetHit.x < sunLength)
             {
-                cloudSunTransmittance = 0.0f;
+                cloudSunTransmittance = 0.0f;   //행성에 가려진 경우 어차피 samplePoint에 태양빛이 도달할 일이 없으니 투과율을 0으로 둔다.
             }
             else
             {
-                const float cloudSunDepth = cloudSunOpticalDepth(samplePoint, ray._sunDirection, sunLength, cloudSunStepCount);
-                cloudSunTransmittance = exp(-cloudSunDepth);
-                // 가중치가 낮고 넓은 위상 함수와 완화된 소광으로 고차 산란을 근사한다.
-                const float singleScattering = cloudPhase(ray._scatteringCosine, 0.8f) * cloudSunTransmittance;
-                const float multipleScattering = 0.35f * cloudPhase(ray._scatteringCosine, 0.35f) * exp(-0.35f * cloudSunDepth);
-                result.inScattering = meanTransmittance * sunIrradiance * cloudScatteringDepth * (singleScattering + multipleScattering);
+                cloudSunTransmittance = exp(-cloudSunOpticalDepth(samplePoint, ray._sunDirection, sunLength, cloudSunStepCount));
+                result.inScattering = meanTransmittance * sunIrradiance * cloudScatteringDepth * cloudSunScatteringPhase(ray._scatteringCosine, cloudSunTransmittance);
             }
         }
     }

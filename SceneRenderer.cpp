@@ -85,6 +85,20 @@ namespace DK
 		return true;
 	}
 
+	// 지구 오존층 흡수 프리셋이다. 물리 상수이므로 하드코딩하며, Hillaire 2020과 같은 RGB 흡수 계수와 고도 25 km 피크·위아래 15 km 폭의 텐트 프로파일을 사용한다.
+	static AtmosphereAbsorptionLayer makeEarthOzoneLayer(const float densityReferenceRadius)
+	{
+		AtmosphereAbsorptionLayer layer;
+		layer._extinction[0] = 0.650e-6f;
+		layer._extinction[1] = 1.881e-6f;
+		layer._extinction[2] = 0.085e-6f;
+		layer._strength = 1.0f;
+		layer._peakRadius = densityReferenceRadius + 25000.0f;
+		layer._lowerWidth = 15000.0f;
+		layer._upperWidth = 15000.0f;
+		return layer;
+	}
+
 	static std::random_device rd;
 	static std::mt19937 gen(rd());
 	//static std::normal_distribution<float> dist(0, 1);
@@ -92,6 +106,7 @@ namespace DK
 	bool SceneRenderer::initialize(HardwareSpec hardwareSpec)
 	{
 		_atmosphereQuality = hardwareSpec == HardwareSpec::Low ? AtmosphereQuality::Low : AtmosphereQuality::Production;
+		_atmosphereConstantBufferData._absorptionLayers[0] = makeEarthOzoneLayer(_atmosphereConstantBufferData._densityReferenceRadius);
 
 #if defined(_DK_DEBUG_)
         _atmosphereConstantBufferData.validate();
@@ -1281,6 +1296,7 @@ namespace DK
                                 atmosphere._mieAnisotropy = defaults._mieAnisotropy;
                                 for (AtmosphereAbsorptionLayer& layer : atmosphere._absorptionLayers)
 									layer = AtmosphereAbsorptionLayer();
+                                atmosphere._absorptionLayers[0] = makeEarthOzoneLayer(atmosphere._densityReferenceRadius);
 							}
 							ImGui::InputFloat3("Center (XYZ)", atmosphere._planetCentre, "%.3g");
 							ImGui::Text("Density reference radius (m): %.1f km", atmosphere._densityReferenceRadius / 1000.0f);
@@ -1393,15 +1409,7 @@ namespace DK
                         {
                             ImGui::TextWrapped("Independent RGB absorption shells. Radii are measured from the planet centre; zero amount disables a layer.");
                             if (ImGui::Button("Earth ozone example (layer 0)"))
-                            {
-                                AtmosphereAbsorptionLayer& layer = atmosphere._absorptionLayers[0];
-                                layer._extinction[0] = 0.650e-6f;
-								layer._extinction[1] = 1.881e-6f;
-								layer._extinction[2] = 0.085e-6f;
-                                layer._strength = 1.0f;
-								layer._peakRadius = atmosphere._densityReferenceRadius + 25000.0f;
-                                layer._lowerWidth = layer._upperWidth = 15000.0f;
-                            }
+                                atmosphere._absorptionLayers[0] = makeEarthOzoneLayer(atmosphere._densityReferenceRadius);
                             for (uint32 i = 0; i < DK_COUNT_OF(atmosphere._absorptionLayers); ++i)
                             {
                                 ImGui::PushID(static_cast<int>(i));
@@ -2215,6 +2223,8 @@ namespace DK
         for (uint32 i = 0; i < 3; ++i)
             dirty = dirty || p._sunColor[i] != old._sunColor[i] || p._planetCentre[i] != old._planetCentre[i];
         dirty = dirty || position.x != _cachedSkyPosition[0] || position.y != _cachedSkyPosition[1] || position.z != _cachedSkyPosition[2];
+        // 구름은 바람과 시간에 따라 매 프레임 움직이므로 켜져 있으면 probe도 매 프레임 갱신한다.
+        dirty = dirty || _cloudConstantBufferData._cloudEnabled != 0u;
         if (dirty == false)
 			return;
 
@@ -2224,8 +2234,10 @@ namespace DK
 			startPipeline("AtmosphereSkyRadiancePipeline");
 			{
 				rm.resourceBarrierTransition(_skyRadiance, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+				setConstantBuffer("SceneConstantBuffer", _sceneConstantBuffer);
 				setConstantBuffer("AtmosphereConstantBuffer", _atmosphereConstantBuffer);
 				setConstantBuffer("ShadowCascadeConstantBuffer", _shadowCascadeConstantBuffer);
+				setConstantBuffer("CloudConstantBuffer", _cloudConstantBuffer);
 				setRootConstantParameter("_skyOutputUav", _skyRadiance->getUAV());
 				rm.dispatch(SKY_WIDTH, SKY_HEIGHT, 1);
 				rm.resourceBarrierTransition(_skyRadiance, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
