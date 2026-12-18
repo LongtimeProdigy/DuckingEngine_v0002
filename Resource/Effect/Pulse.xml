@@ -1,0 +1,5 @@
+<Effect DurationSeconds="0.24" FadeStartRatio="0.65">
+    <Ring Color="0.04 0.5 1" Intensity="2" Decay="1" RadiusWorld="0.14 0.83" HalfWidthWorld="0.018 0.026" HighlightDirection="-1 0" HighlightIntensity="4" Power="3"/>
+    <Ring Color="0.1 0.9 1" Intensity="1" Decay="2" RadiusWorld="0.71 0.12" HalfWidthWorld="0.016 0.019" HighlightDirection="1 0" HighlightIntensity="2" Power="5"/>
+    <Glow AgeRange="0.35 1" Color="0.12 0.65 1" Intensity="5" Decay="4" RadiusWorld="0.25" FadeStartWorld="0.18" Falloff="110" Power="2"/>
+</Effect>

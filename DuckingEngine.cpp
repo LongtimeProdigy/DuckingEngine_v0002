@@ -144,7 +144,7 @@ namespace DK
 #endif
 		_sceneRenderer->prepareShaderData(deltaTime);
 
-		_sceneRenderer->updateRender();
+		_sceneRenderer->updateRender(deltaTime);
 
 		// 여기서부터 upload 금지
 		_sceneRenderer->endRender();

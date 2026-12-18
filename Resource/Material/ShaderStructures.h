@@ -355,6 +355,69 @@ struct StaticMeshInstance
 #endif
 #endif
 
+#if defined(__cplusplus) || defined(DK_SHADER_EFFECT)
+#ifndef DK_SHARED_EFFECT_LAYER
+#define DK_SHARED_EFFECT_LAYER
+#define DK_EFFECT_GLOW 0u
+#define DK_EFFECT_RING 1u
+#define DK_EFFECT_FLARE 2u
+#define DK_EFFECT_PARTICLES 3u
+#define DK_EFFECT_BILLBOARD 4u
+#define DK_EFFECT_SPRAY 5u
+#define DK_EFFECT_RIBBON 6u
+// 낮은 프레임에서도 표본 사이의 곡률을 표현하도록 구간을 세 조각으로 나눈다.
+#define DK_RIBBON_SUBDIVISION_COUNT 3u
+
+struct RibbonSample
+{
+    float3 _innerWorld;
+    float _ageRatio;
+    float3 _outerWorld;
+};
+
+struct EffectLayer
+{
+    DK_SHADER_UINT _shape;
+    DK_SHADER_UINT _endInstanceIndex;
+    float2 _ageRange;
+    float3 _color;
+    float _decay;
+    float2 _intensity;
+    float _falloff;
+    float _power;
+    float2 _radiusWorld;
+    float2 _halfWidthWorld;
+    float2 _halfLengthWorld;
+    float2 _highlightDirection;
+    float _highlightIntensity;
+    float _fadeStartWorld;
+    float _startRadiusWorld;
+    float _drag;
+    float3 _endColor;
+    float _dropWorld;
+    float2 _lifetimeRatio;
+    float2 _travelWorld;
+    float _stretchRatio;
+    float _minHalfWidthPixels;
+    DK_SHADER_UINT _textureIndex;
+    DK_SHADER_UINT _frameColumnCount;
+    DK_SHADER_UINT _frameRowCount;
+    DK_SHADER_UINT _terrainAligned;
+    float _depthFadeWorld;
+    float _opacity;
+    float2 _riseWorld;
+    float2 _halfHeightWorld;
+    float2 _alphaRange;
+    float _spinRadians;
+    float _fadeInRatio;
+    float _spreadRadians;
+    float _edgeWidthRatio;
+    float _edgeIntensity;
+    float _taperRatio;
+};
+#endif
+#endif
+
 #if defined(__cplusplus) || defined(DK_SHADER_STATIC_VERTEX)
 #ifndef DK_SHARED_STATIC_MESH_VERTEX
 #define DK_SHARED_STATIC_MESH_VERTEX
@@ -476,6 +539,18 @@ struct GpuAssertRecord
     static_assert(offsetof(GpuAssertRecord, _data) == DK_GPU_ASSERT_DATA_OFFSET);
     static_assert(sizeof(SkeletonConstantBuffer) == sizeof(float4x4) * DK_MAX_BONE_COUNT);
     static_assert(sizeof(StaticMeshInstance) == 64);
+    static_assert(sizeof(RibbonSample) == 28 && offsetof(RibbonSample, _ageRatio) == 12 && offsetof(RibbonSample, _outerWorld) == 16);
+    static_assert(sizeof(EffectLayer) == 208);
+    static_assert(offsetof(EffectLayer, _ageRange) == 8 && offsetof(EffectLayer, _color) == 16);
+    static_assert(offsetof(EffectLayer, _intensity) == 32 && offsetof(EffectLayer, _radiusWorld) == 48);
+    static_assert(offsetof(EffectLayer, _halfLengthWorld) == 64 && offsetof(EffectLayer, _highlightIntensity) == 80);
+    static_assert(offsetof(EffectLayer, _endColor) == 96 && offsetof(EffectLayer, _lifetimeRatio) == 112);
+    static_assert(offsetof(EffectLayer, _stretchRatio) == 128);
+    static_assert(offsetof(EffectLayer, _textureIndex) == 136 && offsetof(EffectLayer, _terrainAligned) == 148);
+    static_assert(offsetof(EffectLayer, _depthFadeWorld) == 152 && offsetof(EffectLayer, _riseWorld) == 160);
+    static_assert(offsetof(EffectLayer, _halfHeightWorld) == 168 && offsetof(EffectLayer, _alphaRange) == 176);
+    static_assert(offsetof(EffectLayer, _spinRadians) == 184 && offsetof(EffectLayer, _fadeInRatio) == 188);
+    static_assert(offsetof(EffectLayer, _spreadRadians) == 192 && offsetof(EffectLayer, _taperRatio) == 204);
     static_assert(sizeof(SceneObjectConstantBuffer) == 64);
     static_assert(sizeof(TerrainMeshConstantBuffer) == 64);
     static_assert(offsetof(TerrainMeshConstantBuffer, _parentOriginRelativeWorldXZ) == 32);

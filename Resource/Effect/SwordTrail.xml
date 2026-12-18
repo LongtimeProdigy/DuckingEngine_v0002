@@ -1,0 +1,5 @@
+<Effect DurationSeconds="0.24" FadeStartRatio="0.08">
+    <!-- DurationSeconds는 각 표본이 남는 시간이다. 새 표본이 끊기면 마지막 구간까지 자연스럽게 사라진다. -->
+    <Ribbon Color="0.9 0.96 1" EndColor="0.24 0.32 0.42" Opacity="0.46"
+            EdgeWidthRatio="0.027" EdgeIntensity="2.8" TaperRatio="0.95" Power="3.4"/>
+</Effect>

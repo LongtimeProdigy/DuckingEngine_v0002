@@ -1375,6 +1375,13 @@ namespace DK
 			};
 			for (UINT i = 0; i < D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT; ++i)
 				blendDesc.RenderTarget[i] = defaultRenderTargetBlendDesc;
+			if (pipelineCreateInfo._premultipliedAlpha)
+			{
+				blendDesc.RenderTarget[0].BlendEnable = TRUE;
+				blendDesc.RenderTarget[0].DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
+				blendDesc.RenderTarget[0].SrcBlendAlpha = D3D12_BLEND_ZERO;
+				blendDesc.RenderTarget[0].DestBlendAlpha = D3D12_BLEND_ONE;
+			}
 
 			D3D12_DEPTH_STENCIL_DESC depthStencilDesc;
 			depthStencilDesc.DepthEnable = pipelineCreateInfo._depthEnable;
@@ -2855,8 +2862,12 @@ namespace DK
 				DK_ASSERT_LOG(false, "TextureData 로딩에 실패했습니다.");
 				return nullptr;
 			}
-			newTexture = createTexture(DK_DEBUG_NAME(path.c_str()), textureRaw._width, textureRaw._height, textureRaw._data, textureRaw._format,
+			// 프레임 제출 후에는 명령 목록이 닫혀 있으므로 다음 preRender에서 텍스처를 복사한다.
+			const bool queueUpload = _frameSubmitted;
+			newTexture = createTexture(DK_DEBUG_NAME(path.c_str()), textureRaw._width, textureRaw._height, queueUpload ? nullptr : textureRaw._data, textureRaw._format,
 				D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, true, false);
+			if (queueUpload && newTexture != nullptr && queueTextureRegion(newTexture, 0, 0, textureRaw._width, textureRaw._height, textureRaw._data, textureRaw._width * textureRaw._bitsPerPixel / 8) == false)
+				return nullptr;
 		}
 
 		if (newTexture == nullptr)

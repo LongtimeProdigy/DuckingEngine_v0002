@@ -103,6 +103,21 @@ float2 convertSampleDetailPosition(int2 lod0SampleSectionLocalIndex, float2 frac
     const float2 localPosition = (float2(lod0SampleSectionLocalIndex % int(step)) + fraction) / float(step);
     return float2(index) + localPosition;
 }
+
+// 앵커 기준 위치가 지형 범위 안에 있고 해당 섹션이 로드되었는지 반환한다.
+bool TerrainAvailableRelative(float2 relativeXZ)
+{
+    const float2 lod0SamplePosition = relativeXZ / _terrainSampleWorldSpacing;
+    const int2 lod0SampleRelativeIndex = int2(floor(lod0SamplePosition));
+    const int2 lod0SampleIndex = int2(_terrainCameraAnchorSampleX, _terrainCameraAnchorSampleZ) + lod0SampleRelativeIndex;
+    const int2 minimumSample = int2(_terrainMinimumSampleX, _terrainMinimumSampleZ);
+    if (any(lod0SampleIndex < minimumSample) || any(lod0SampleIndex > minimumSample + int2(_terrainCellCountX, _terrainCellCountZ)))
+        return false;
+
+    uint2 sectionIndex;
+    return ResolveTerrainSection(uint2(lod0SampleIndex - minimumSample), frac(lod0SamplePosition), sectionIndex);
+}
+
 // 카메라 앵커 기준 상대 XZ 위치에서 지형의 높이와 노멀 정보를 읽는 함수 (정규화된 높이를 반환하므로 정확히 world 높이를 반환하는 게 아님)
 // Detail Tile이 있으면 detail을, 없으면 overview를, overview도 없다면 float3::Zero를 반환. 만약 Detail이라면 각 주변 tile과의 fade를 고려
 float3 SampleTerrainStreamRelative(float2 relativeXZ)

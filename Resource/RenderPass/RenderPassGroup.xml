@@ -217,6 +217,14 @@
 			<VertexShader Entry="VSMain">Material\Atmosphere\Atmosphere.hlsl</VertexShader>
 			<PixelShader Entry="PSMain">Material\Atmosphere\Atmosphere.hlsl</PixelShader>
 		</Pipeline>
+		<Pipeline Name="EffectPipeline" PrimitiveTopologyType="Triangle" DepthEnable="False" PremultipliedAlpha="True" FillMode="Solid">
+			<RootConstant Buffer="EffectConstants"/>
+			<LayoutInfo>
+				<Element Type="float2">POSITION</Element>
+			</LayoutInfo>
+			<VertexShader Entry="VSMain">Material/Effect.hlsl</VertexShader>
+			<PixelShader Entry="PSMain">Material/Effect.hlsl</PixelShader>
+		</Pipeline>
 	</RenderPass>
 
 	<RenderPass Name="FinalOutputRenderPass" Target="BackBuffer" Load="Load">

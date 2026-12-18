@@ -12,6 +12,7 @@ namespace DK
 	struct RenderPass;
 	struct RenderPassInstance;
 	struct MaterialDefinition;
+	struct EffectResource;
 
 	class RaytracingRenderer;
 	class Camera;
@@ -34,7 +35,11 @@ namespace DK
 #if defined(USE_IMGUI)
 		void renderUI() noexcept;
 #endif
-		void updateRender() noexcept;
+		bool playEffect(const DKString& effectPath, const float3& positionWorld, const float3& directionWorld = float3::Right);
+		uint32 beginRibbon(const DKString& effectPath, const float3& innerWorld, const float3& outerWorld);
+		bool appendRibbonSample(uint32 ribbonId, const float3& innerWorld, const float3& outerWorld, float ageSeconds = 0.0f);
+		void playHitEffect(const float3& hitPositionWorld) noexcept;
+		void updateRender(float deltaTime) noexcept;
 		void endRender() const noexcept;
 		void updateAtmosphereCamera(Camera& camera) const noexcept;
         void setAbsorptionLayer(uint32 index, const AtmosphereAbsorptionLayer& layer)
@@ -64,6 +69,7 @@ namespace DK
         void updateSurfaceTransport();
         void drawSceneGeometry(RenderModule& renderModule, const IBufferRef& sceneConstants, const SceneConstantBuffer& sceneConstantsData, bool includeDebug);
         void drawGrass(RenderModule& renderModule);
+		void prepareRibbons(RenderModule& renderModule, float deltaTime);
 
 	private:
         static constexpr uint32 kAtmosphereLutWidth = ATMOSPHERE_LUT_WIDTH;
@@ -91,6 +97,10 @@ namespace DK
         // Debug
 #if defined(USE_IMGUI)
         bool _localGeometryEnabled = true;
+		Transform _ribbonPreviewCamera;
+		uint32 _ribbonPreviewId = 0;
+		float _ribbonPreviewSeconds = -1.0f;
+		uint32 _ribbonPreviewSampleIndex = 0;
 #endif
         float3 _localGeometryCentre = float3(0, 0, 0);
         float _localGeometryRadius = 50000.0f;
@@ -98,6 +108,20 @@ namespace DK
         // CPU Data
 		bool _renderLocalScene = false;
 		bool _foliageTransmissionEnabled = true;
+		struct EffectPlayback
+		{
+			Ref<const EffectResource> _resource;
+			float3 _positionWorld;
+			uint32 _seed;
+			float _ageRatio = 0.0f;
+			float3 _directionWorld = float3::Right;
+			DKVector<RibbonSample> _ribbonSamples;
+			uint32 _ribbonSampleIndex = 0;
+		};
+		DKVector<RibbonSample> _ribbonUpload;
+		IBufferRef _ribbonSampleBuffer;
+		DKVector<EffectPlayback> _effects;
+		uint32 _effectSeed = 0;
 
         // SceneConstant
 		SceneConstantBuffer _sceneConstantBufferData;

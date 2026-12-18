@@ -15,6 +15,7 @@
 #include "EditorDebugDrawManager.h"
 #endif
 #include "SceneManager.h"
+#include "ResourceManager.h"
 #include "ShaderCompiler.h"
 #include "Resource/Material/GrassTiles.h"
 #include "Resource/Material/Atmosphere/AtmosphereLimits.h"
@@ -487,7 +488,9 @@ namespace DK
 					pipelineCreateInfo._target = binding._target;
 					pipelineCreateInfo._primitiveTopologyType = renderPassChildNode->Attribute("PrimitiveTopologyType");
 					const char* depthEnable = renderPassChildNode->Attribute("DepthEnable");
-					pipelineCreateInfo._depthEnable = depthEnable == nullptr || StringUtil::strcmp(depthEnable, "True") != 0 ? false : true;
+					pipelineCreateInfo._depthEnable = depthEnable != nullptr && StringUtil::strcmp(depthEnable, "True") == 0;
+					const char* premultipliedAlpha = renderPassChildNode->Attribute("PremultipliedAlpha");
+					pipelineCreateInfo._premultipliedAlpha = premultipliedAlpha != nullptr && StringUtil::strcmp(premultipliedAlpha, "True") == 0;
 					if (pipelineCreateInfo._depthEnable && binding._target->_definition._depth._format == DXGI_FORMAT_UNKNOWN)
 						return false;
 					const char* fillMode = renderPassChildNode->Attribute("FillMode");
@@ -785,6 +788,12 @@ namespace DK
 		RenderModule& renderModule = DuckingEngine::getInstance().GetRenderModuleWritable();
 
 		_sceneConstantBuffer = renderModule.createConstantBuffer(sizeof(SceneConstantBuffer), DK_DEBUG_NAME(L"SceneConstantBuffer"));
+		// 공용 파이프라인에 항상 바인딩하며 120Hz에서 약 0.25초 분량을 재할당 없이 담는다.
+		constexpr uint32 initialSampleCount = 32;
+		_ribbonUpload.resize(initialSampleCount);
+		_ribbonSampleBuffer = renderModule.createUploadBuffer(sizeof(RibbonSample) * initialSampleCount, DK_DEBUG_NAME(L"RibbonSamples"));
+		if (_ribbonSampleBuffer == nullptr)
+			return false;
 
 		_cloudConstantBuffer = renderModule.createConstantBuffer(sizeof(CloudConstantBuffer), DK_DEBUG_NAME(L"CloudConstantBuffer"));
 		_cloudNoise = renderModule.createTexture3D(DK_DEBUG_NAME("CloudNoise"), DK_CLOUD_NOISE_SIZE, DK_CLOUD_NOISE_SIZE, DK_CLOUD_NOISE_SIZE, DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, true, true);
@@ -1188,6 +1197,42 @@ namespace DK
 		static bool resetSettingsLayout = false;
 		if (ImGui::IsKeyPressed(ImGuiKey_F1, false))
 			showUI = showUI == false;
+		if (ImGui::IsKeyPressed(ImGuiKey_F2, false))
+		{
+			// 피격 판정 없이도 플레이 카메라 정면 4m에서 패링을 미리 본다.
+			const Transform& camera = Camera::gMainCamera->get_worldTransform();
+			playHitEffect(camera.get_translation() + float3(0, 0, 4.0f) * camera.get_rotation());
+		}
+		if (ImGui::IsKeyPressed(ImGuiKey_F3, false))
+		{
+			// 카메라 앞 5m를 기준으로 작은 테스트 지형에서도 먼지가 퍼질 여유를 둔다.
+			const Transform& camera = Camera::gMainCamera->get_worldTransform();
+			float3 positionWorld = camera.get_translation() + float3(0, 0, 5.0f) * camera.get_rotation();
+			const TerrainStreamingConstants& terrain = DuckingEngine::getInstance().getSceneManagerWritable().getTerrainWritable()._streamingConstants;
+			const auto previewCoordinate = [&terrain](float coordinate, float origin, int32 minimumSample, uint32 cellCount)
+			{
+				const float minimum = origin + minimumSample * terrain._terrainSampleWorldSpacing;
+				const float size = cellCount * terrain._terrainSampleWorldSpacing;
+				const float margin = Math::min(2.0f, size * 0.5f);
+				return Math::clamp(coordinate, minimum + margin, minimum + size - margin);
+			};
+			positionWorld.x = previewCoordinate(positionWorld.x, terrain._terrainOriginWorldX, terrain._terrainMinimumSampleX, terrain._terrainCellCountX);
+			positionWorld.z = previewCoordinate(positionWorld.z, terrain._terrainOriginWorldZ, terrain._terrainMinimumSampleZ, terrain._terrainCellCountZ);
+			positionWorld.y = terrain._terrainBaseWorldHeight;
+			playEffect("Effect/LandingDust.xml", positionWorld);
+		}
+		if (ImGui::IsKeyPressed(ImGuiKey_F4, false))
+		{
+			// 미리보기는 카메라 앞 4m에서 우측 위로 퍼지도록 방향을 고정한다.
+			const Transform& camera = Camera::gMainCamera->get_worldTransform();
+			playEffect("Effect/Blood.xml", camera.get_translation() + float3(0, 0, 4.0f) * camera.get_rotation(), float3(1.0f, 0.45f, 0.0f) * camera.get_rotation());
+		}
+		if (ImGui::IsKeyPressed(ImGuiKey_F5, false))
+		{
+			_ribbonPreviewCamera = Camera::gMainCamera->get_worldTransform();
+			_ribbonPreviewSeconds = 0.0f;
+			_ribbonPreviewSampleIndex = 0;
+		}
 
 		const ImGuiViewport* viewport = ImGui::GetMainViewport();
 		// Transparent central node keeps the rendered scene visible and interactive.
@@ -2262,9 +2307,131 @@ namespace DK
         _skyLightingValid = true;
     }
 
-	void SceneRenderer::updateRender() noexcept
+	bool SceneRenderer::playEffect(const DKString& effectPath, const float3& positionWorld, const float3& directionWorld)
+	{
+		const Ref<const EffectResource> resource = DuckingEngine::getInstance().GetResourceManagerWritable().loadEffect(effectPath);
+		if (resource == nullptr)
+			return false;
+
+		if (resource->_isRibbon || directionWorld.length() == 0.0f)
+		{
+			DK_ASSERT_LOG(false, "Point effect requires a direction and a non-ribbon resource: %s", effectPath.c_str());
+			return false;
+		}
+		EffectPlayback& effect = _effects.emplace_back();
+		effect._resource = resource;
+		effect._positionWorld = positionWorld;
+		effect._seed = ++_effectSeed;
+		effect._directionWorld = directionWorld;
+		effect._directionWorld.normalize();
+		return true;
+	}
+
+	uint32 SceneRenderer::beginRibbon(const DKString& effectPath, const float3& innerWorld, const float3& outerWorld)
+	{
+		const Ref<const EffectResource> resource = DuckingEngine::getInstance().GetResourceManagerWritable().loadEffect(effectPath);
+		if (resource == nullptr || resource->_isRibbon == false)
+		{
+			DK_ASSERT_LOG(false, "Expected ribbon resource: %s", effectPath.c_str());
+			return 0;
+		}
+		EffectPlayback& effect = _effects.emplace_back();
+		effect._resource = resource;
+		effect._positionWorld = (innerWorld + outerWorld) * 0.5f;
+		effect._seed = ++_effectSeed;
+		effect._ribbonSamples.push_back({ innerWorld, 0.0f, outerWorld });
+		return effect._seed;
+	}
+
+	bool SceneRenderer::appendRibbonSample(uint32 ribbonId, const float3& innerWorld, const float3& outerWorld, float ageSeconds)
+	{
+		for (EffectPlayback& effect : _effects)
+		{
+			if (effect._seed != ribbonId || effect._resource->_isRibbon == false)
+				continue;
+			const float ageRatio = ageSeconds / effect._resource->_durationSeconds;
+			if (ageRatio < 0.0f || ageRatio > effect._ribbonSamples.back()._ageRatio)
+			{
+				DK_ASSERT_LOG(false, "Ribbon samples must be submitted in chronological order");
+				return false;
+			}
+			effect._ribbonSamples.push_back({ innerWorld, ageRatio, outerWorld });
+			effect._positionWorld = (innerWorld + outerWorld) * 0.5f;
+			return true;
+		}
+		return false;
+	}
+
+	void SceneRenderer::prepareRibbons(RenderModule& renderModule, float deltaTime)
+	{
+#if defined(USE_IMGUI)
+		if (_ribbonPreviewSeconds >= 0.0f)
+		{
+			// 애니메이션 없이도 같은 경로를 검증하도록 0.3초 동안 카메라 앞의 호를 120Hz로 표본화한다.
+			constexpr float durationSeconds = 0.3f;
+			constexpr uint32 segmentCount = 36;
+			while (_ribbonPreviewSampleIndex <= segmentCount)
+			{
+				const float ratio = float(_ribbonPreviewSampleIndex) / segmentCount;
+				const float sampleSeconds = ratio * durationSeconds;
+				if (sampleSeconds > _ribbonPreviewSeconds)
+					break;
+				const float angle = (ratio * ratio * (3.0f - 2.0f * ratio) - 0.5f) * 2.9f;
+				const float sinAngle = Math::sin(angle);
+				const float cosAngle = Math::cos(angle);
+				const float3 radial(sinAngle, cosAngle * 0.72f - sinAngle * 0.42f, -cosAngle * 0.55f);
+				const float3 center(0.0f, -0.72f, 4.35f);
+				const float3 innerWorld = _ribbonPreviewCamera.get_translation() + (center + radial * 0.82f) * _ribbonPreviewCamera.get_rotation();
+				const float3 outerWorld = _ribbonPreviewCamera.get_translation() + (center + radial * 1.86f) * _ribbonPreviewCamera.get_rotation();
+				if (_ribbonPreviewSampleIndex == 0)
+					_ribbonPreviewId = beginRibbon("Effect/SwordTrail.xml", innerWorld, outerWorld);
+				else
+					appendRibbonSample(_ribbonPreviewId, innerWorld, outerWorld, _ribbonPreviewSeconds - sampleSeconds);
+				++_ribbonPreviewSampleIndex;
+			}
+			_ribbonPreviewSeconds = _ribbonPreviewSampleIndex > segmentCount ? -1.0f : _ribbonPreviewSeconds + deltaTime;
+		}
+#endif
+		uint32 sampleCount = 0;
+		for (EffectPlayback& effect : _effects)
+		{
+			if (effect._resource->_isRibbon == false)
+				continue;
+			// 수명 경계에서 꼬리가 끊기지 않도록 경계 직전 표본을 하나 남긴다.
+			DKVector<RibbonSample>& samples = effect._ribbonSamples;
+			size_t first = 0;
+			while (first + 1 < samples.size() && samples[first + 1]._ageRatio >= 1.0f)
+				++first;
+			samples.erase(samples.begin(), samples.begin() + first);
+			effect._ribbonSampleIndex = sampleCount;
+			sampleCount += static_cast<uint32>(samples.size());
+		}
+		if (sampleCount == 0)
+			return;
+		if (sampleCount > _ribbonUpload.size())
+		{
+			_ribbonUpload.resize(Math::max(sampleCount, static_cast<uint32>(_ribbonUpload.size() * 2)));
+			_ribbonSampleBuffer = renderModule.createUploadBuffer(static_cast<uint32>(_ribbonUpload.size() * sizeof(RibbonSample)), DK_DEBUG_NAME(L"RibbonSamples"));
+			DK_ASSERT_LOG(_ribbonSampleBuffer != nullptr, "Ribbon upload allocation failed");
+		}
+		for (const EffectPlayback& effect : _effects)
+		{
+			if (effect._resource->_isRibbon)
+				DK::memcpy(_ribbonUpload.data() + effect._ribbonSampleIndex, effect._ribbonSamples.data(), effect._ribbonSamples.size() * sizeof(RibbonSample));
+		}
+		_ribbonSampleBuffer->upload(_ribbonUpload.data());
+	}
+
+	void SceneRenderer::playHitEffect(const float3& hitPositionWorld) noexcept
+	{
+		// 기존 피격 호출과 F2 미리보기는 기본 패링 리소스를 사용한다.
+		playEffect("Effect/Parry.xml", hitPositionWorld);
+	}
+
+	void SceneRenderer::updateRender(const float deltaTime) noexcept
 	{
 		RenderModule& renderModule = DuckingEngine::getInstance().GetRenderModuleWritable();
+		prepareRibbons(renderModule, deltaTime);
 		renderModule.preRender();
 
 		updateCloudNoise(renderModule);
@@ -2438,6 +2605,8 @@ namespace DK
 
         startRenderPass(renderModule, *_atmospherePass);
 		{
+			SceneManager::PostProcess& postProcess = DuckingEngine::getInstance().getSceneManagerWritable().getPostProcessWritable();
+			const uint32 indexCount = static_cast<uint32>(postProcess._mesh._indexCount);
 			startPipelinePermutation("AtmospherePipeline", static_cast<uint32>(_atmosphereQuality));
 			{
 				setRootConstantParameter("_materialIndex", gbuffer._colors[2]._texture->getSRV());
@@ -2449,14 +2618,61 @@ namespace DK
 				setConstantBuffer("ShadowCascadeConstantBuffer", _shadowCascadeConstantBuffer);
 				setConstantBuffer("CloudConstantBuffer", _cloudConstantBuffer);
 
-				SceneManager& sceneManager = DuckingEngine::getInstance().getSceneManagerWritable();
-				SceneManager::PostProcess& postProcess = sceneManager.getPostProcessWritable();
-
 				renderModule.setVertexBuffers(0, 1, postProcess._mesh._vertexBufferView.get());
 				renderModule.setIndexBuffer(postProcess._mesh._indexBufferView.get());
-				renderModule.drawIndexedInstanced(static_cast<UINT>(postProcess._mesh._indexCount), 1, 0, 0, 0);
+				renderModule.drawIndexedInstanced(indexCount, 1, 0, 0, 0);
 			}
 			endPipeline();
+			if (_effects.empty() == false)
+			{
+				startPipeline("EffectPipeline");
+				{
+					setConstantBuffer("SceneConstantBuffer", _sceneConstantBuffer);
+					setRootConstantParameter("_sceneDepthIndex", gbuffer._depth._texture->getSRV());
+					setConstantBuffer("TerrainStreamingConstants", DuckingEngine::getInstance().getSceneManagerWritable().getTerrainWritable()._streamingBuffer);
+					setShaderResourceView("_ribbonSamples", _ribbonSampleBuffer);
+					// 역순으로 그릴 때 반투명 효과가 먼 곳부터 합성되도록 정렬한다.
+					const float4x4& view = _sceneConstantBufferData._cameraWorldMatrixInv;
+					std::sort(_effects.begin(), _effects.end(), [&view](const EffectPlayback& left, const EffectPlayback& right)
+					{
+						const float3 delta = left._positionWorld - right._positionWorld;
+						return delta.x * view._13 + delta.y * view._23 + delta.z * view._33 < 0.0f;
+					});
+					for (size_t i = _effects.size(); i > 0; --i)
+					{
+						EffectPlayback& effect = _effects[i - 1];
+						const EffectResource& resource = *effect._resource;
+						setShaderResourceView("_effectLayers", resource._effectLayers);
+						setRootConstantParameter("_positionWorldX", effect._positionWorld.x);
+						setRootConstantParameter("_positionWorldY", effect._positionWorld.y);
+						setRootConstantParameter("_positionWorldZ", effect._positionWorld.z);
+						setRootConstantParameter("_directionWorldX", effect._directionWorld.x);
+						setRootConstantParameter("_directionWorldY", effect._directionWorld.y);
+						setRootConstantParameter("_directionWorldZ", effect._directionWorld.z);
+						setRootConstantParameter("_ribbonSampleIndex", effect._ribbonSampleIndex);
+						const uint32 sampleCount = static_cast<uint32>(effect._ribbonSamples.size());
+						setRootConstantParameter("_ribbonSampleCount", sampleCount);
+						setRootConstantParameter("_ageRatio", effect._ageRatio);
+						setRootConstantParameter("_seed", effect._seed);
+						setRootConstantParameter("_fadeStartRatio", resource._fadeStartRatio);
+						const uint32 instanceCount = resource._isRibbon ? (sampleCount - 1) * DK_RIBBON_SUBDIVISION_COUNT : resource._instanceCount;
+						if (instanceCount > 0)
+							renderModule.drawIndexedInstanced(indexCount, instanceCount, 0, 0, 0);
+
+						const float ageStep = deltaTime / resource._durationSeconds;
+						for (RibbonSample& sample : effect._ribbonSamples)
+							sample._ageRatio += ageStep;
+						effect._ageRatio = resource._isRibbon ? effect._ribbonSamples.back()._ageRatio : effect._ageRatio + ageStep;
+						if (effect._ageRatio >= 1.0f)
+						{
+							if (i != _effects.size())
+								effect = DK::move(_effects.back());
+							_effects.pop_back();
+						}
+					}
+				}
+				endPipeline();
+			}
 		}
 		endRenderPass();
         }

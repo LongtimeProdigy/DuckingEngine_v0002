@@ -64,22 +64,11 @@ namespace DK
 				{
 				case VK_ESCAPE:	// ESC 누를 시 프로그램 종료
 					if (MessageBox(0, L"Are you sure you want to exit?", L"Really?", MB_YESNO | MB_ICONQUESTION) == IDYES)
-					{
-						DuckingEngine::getInstance().destroy();
-
 						DestroyWindow(hwnd);
-						exit(0);
-					}
 					return 0;
 				}
 			}
 			break;
-			case WM_CLOSE:
-#if defined(_DK_DEBUG_)
-				if (Camera::gMainCamera)
-					Camera::gMainCamera->saveViewState();
-#endif
-				break;
 			case WM_DESTROY:
 				PostQuitMessage(0);
 				return 0;
@@ -195,7 +184,11 @@ namespace DK
 			while (PeekMessage(&msg, NULL, 0, 0, PM_REMOVE))
 			{
 				if (msg.message == WM_QUIT)
+				{
+					// 모든 종료 경로에서 GPU 작업을 마친 뒤 텍스처와 장면 리소스를 해제한다.
+					DuckingEngine::getInstance().destroy();
 					return;
+				}
 
 				TranslateMessage(&msg);
 				DispatchMessage(&msg);

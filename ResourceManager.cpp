@@ -11,6 +11,7 @@
 #include "Animation.h"
 #include "ModelProperty.h"
 #include "FileUtil.h"
+#include "Resource/Material/ShaderStructures.h"
 
 namespace DK
 {
@@ -21,6 +22,222 @@ namespace DK
 
 		DK_ASSERT_LOG(false, "ResourcePath가 비어있습니다. ResourceLoading에 실패합니다.");
 		return true;
+	}
+
+	static bool readEffectValue(const TiXmlElement& node, const char* name, float& value)
+	{
+		const char* text = node.Attribute(name);
+		return text != nullptr && StringUtil::parseFloat(text, value);
+	}
+
+	template<size_t Count>
+	static bool readEffectValue(const TiXmlElement& node, const char* name, float (&values)[Count])
+	{
+		const char* text = node.Attribute(name);
+		if (text == nullptr)
+			return false;
+
+		const DKVector<DKString> tokens = StringUtil::splitWhitespace(text);
+		if (tokens.size() != Count)
+			return false;
+		for (size_t i = 0; i < Count; ++i)
+		{
+			if (StringUtil::parseFloat(tokens[i], values[i]) == false)
+				return false;
+		}
+		return true;
+	}
+
+	static bool readEffectCount(const TiXmlElement& node, const char* name, uint32& count)
+	{
+		int value = 0;
+		const char* text = node.Attribute(name);
+		if (text == nullptr || StringUtil::parseInt(text, value) == false || value <= 0)
+			return false;
+		count = static_cast<uint32>(value);
+		return true;
+	}
+
+	static bool readEffectLayer(const TiXmlElement& node, EffectLayer& layer, uint32& instanceCount)
+	{
+		const DKString shape = node.Value();
+		layer._ageRange = float2(0.0f, 1.0f);
+		if (node.Attribute("AgeRange") != nullptr && readEffectValue(node, "AgeRange", layer._ageRange.m) == false)
+			return false;
+		if (layer._ageRange.x < 0.0f || layer._ageRange.x >= layer._ageRange.y || layer._ageRange.y > 1.0f)
+			return false;
+		if (readEffectValue(node, "Color", layer._color.m) == false || layer._color.x < 0 || layer._color.y < 0 || layer._color.z < 0)
+			return false;
+
+		if (shape == "Ribbon")
+		{
+			layer._shape = DK_EFFECT_RIBBON;
+			instanceCount = 1;
+			return node.Attribute("AgeRange") == nullptr &&
+				readEffectValue(node, "EndColor", layer._endColor.m) && layer._endColor.x >= 0 && layer._endColor.y >= 0 && layer._endColor.z >= 0 &&
+				readEffectValue(node, "Opacity", layer._opacity) && layer._opacity > 0 && layer._opacity <= 1 &&
+				readEffectValue(node, "EdgeWidthRatio", layer._edgeWidthRatio) && layer._edgeWidthRatio > 0 && layer._edgeWidthRatio < 1 &&
+				readEffectValue(node, "EdgeIntensity", layer._edgeIntensity) && layer._edgeIntensity >= 0 &&
+				readEffectValue(node, "TaperRatio", layer._taperRatio) && layer._taperRatio >= 0 && layer._taperRatio <= 1 &&
+				readEffectValue(node, "Power", layer._power) && layer._power > 0;
+		}
+
+		if (shape == "Particles" || shape == "Billboard" || shape == "Spray")
+		{
+			const auto readRange = [&node](const char* name, float2& range)
+			{
+				return readEffectValue(node, name, range.m) && range.x >= 0.0f && range.y >= range.x;
+			};
+			if (readEffectCount(node, "Count", instanceCount) == false ||
+				readRange("LifetimeRatio", layer._lifetimeRatio) == false || layer._lifetimeRatio.x <= 0 || layer._lifetimeRatio.y > 1 ||
+				readRange("TravelWorld", layer._travelWorld) == false ||
+				readRange("HalfWidthWorld", layer._halfWidthWorld) == false || layer._halfWidthWorld.x <= 0 ||
+				readEffectValue(node, "StartRadiusWorld", layer._startRadiusWorld) == false || layer._startRadiusWorld < 0 ||
+				readEffectValue(node, "Drag", layer._drag) == false || layer._drag <= 0)
+				return false;
+
+			if (shape == "Billboard")
+			{
+				layer._shape = DK_EFFECT_BILLBOARD;
+				const char* aligned = node.Attribute("TerrainAligned");
+				if (aligned != nullptr && StringUtil::strcmp(aligned, "True") != 0 && StringUtil::strcmp(aligned, "False") != 0)
+					return false;
+				layer._terrainAligned = aligned != nullptr && StringUtil::strcmp(aligned, "True") == 0;
+				return readEffectCount(node, "FrameColumns", layer._frameColumnCount) && readEffectCount(node, "FrameRows", layer._frameRowCount) &&
+					layer._frameColumnCount <= UINT32_MAX / layer._frameRowCount &&
+					readRange("HalfHeightWorld", layer._halfHeightWorld) && layer._halfHeightWorld.x > 0 &&
+					readRange("RiseWorld", layer._riseWorld) && readRange("AlphaRange", layer._alphaRange) && layer._alphaRange.x < layer._alphaRange.y && layer._alphaRange.y <= 1 &&
+					readEffectValue(node, "Opacity", layer._opacity) && layer._opacity > 0 && layer._opacity <= 1 &&
+					readEffectValue(node, "DepthFadeWorld", layer._depthFadeWorld) && layer._depthFadeWorld > 0 &&
+					readEffectValue(node, "SpinRadians", layer._spinRadians) &&
+					readEffectValue(node, "FadeInRatio", layer._fadeInRatio) && layer._fadeInRatio > 0 && layer._fadeInRatio < 1;
+			}
+
+			if (shape == "Spray")
+			{
+				layer._shape = DK_EFFECT_SPRAY;
+				return readRange("HalfLengthWorld", layer._halfLengthWorld) &&
+					readEffectValue(node, "Opacity", layer._opacity) && layer._opacity > 0 && layer._opacity <= 1 &&
+					readEffectValue(node, "SpreadRadians", layer._spreadRadians) && layer._spreadRadians > 0 &&
+					readEffectValue(node, "DropWorld", layer._dropWorld) && layer._dropWorld >= 0 &&
+					readEffectValue(node, "MinHalfWidthPixels", layer._minHalfWidthPixels) && layer._minHalfWidthPixels >= 0;
+			}
+
+			layer._shape = DK_EFFECT_PARTICLES;
+			return readRange("HalfLengthWorld", layer._halfLengthWorld) && readRange("Intensity", layer._intensity) &&
+				readEffectValue(node, "EndColor", layer._endColor.m) && layer._endColor.x >= 0 && layer._endColor.y >= 0 && layer._endColor.z >= 0 &&
+				readEffectValue(node, "DropWorld", layer._dropWorld) &&
+				readEffectValue(node, "StretchRatio", layer._stretchRatio) && layer._stretchRatio > 0 && layer._stretchRatio <= 1 &&
+				readEffectValue(node, "MinHalfWidthPixels", layer._minHalfWidthPixels) && layer._minHalfWidthPixels >= 0 &&
+				readEffectValue(node, "Falloff", layer._falloff) && layer._falloff > 0;
+		}
+
+		instanceCount = 1;
+		if (readEffectValue(node, "Intensity", layer._intensity.x) == false || layer._intensity.x < 0 ||
+			readEffectValue(node, "Decay", layer._decay) == false || layer._decay < 0 ||
+			readEffectValue(node, "Power", layer._power) == false || layer._power <= 0)
+			return false;
+		if (shape == "Ring")
+		{
+			layer._shape = DK_EFFECT_RING;
+			return readEffectValue(node, "RadiusWorld", layer._radiusWorld.m) && layer._radiusWorld.x >= 0 && layer._radiusWorld.y >= 0 &&
+				readEffectValue(node, "HalfWidthWorld", layer._halfWidthWorld.m) && layer._halfWidthWorld.x > 0 && layer._halfWidthWorld.y > 0 &&
+				readEffectValue(node, "HighlightDirection", layer._highlightDirection.m) &&
+				readEffectValue(node, "HighlightIntensity", layer._highlightIntensity) && layer._highlightIntensity >= 0;
+		}
+		if (readEffectValue(node, "Falloff", layer._falloff) == false || layer._falloff <= 0)
+			return false;
+		if (shape == "Glow")
+		{
+			layer._shape = DK_EFFECT_GLOW;
+			return readEffectValue(node, "RadiusWorld", layer._radiusWorld.x) &&
+				readEffectValue(node, "FadeStartWorld", layer._fadeStartWorld) &&
+				layer._fadeStartWorld >= 0 && layer._fadeStartWorld < layer._radiusWorld.x;
+		}
+		if (shape == "Flare")
+		{
+			layer._shape = DK_EFFECT_FLARE;
+			return readEffectValue(node, "HalfLengthWorld", layer._halfLengthWorld.x) && layer._halfLengthWorld.x > 0 &&
+				readEffectValue(node, "HalfWidthWorld", layer._halfWidthWorld.x) && layer._halfWidthWorld.x > 0;
+		}
+		return false;
+	}
+
+	Ref<const EffectResource> ResourceManager::loadEffect(const DKString& effectPath)
+	{
+		if (checkResourcePathEmpty(effectPath))
+			return nullptr;
+		const uint64 pathHash = StringUtil::registerHash(effectPath);
+		const auto cached = _effectContainer.find(pathHash);
+		if (cached != _effectContainer.end())
+			return cached->second;
+
+		FileReader reader;
+		DKString text;
+		if (reader.open(GlobalPath::makeResourceFullPath(effectPath).c_str()) == false || reader.readText(text) == false)
+		{
+			DK_ASSERT_LOG(false, "Effect file load failed: %s", effectPath.c_str());
+			return nullptr;
+		}
+		TiXmlDocument document;
+		document.Parse(text.c_str());
+		const TiXmlElement* root = document.FirstChildElement("Effect");
+		const Ref<EffectResource> resource = makeRef<EffectResource>();
+		if (document.Error() || root == nullptr || root->FirstChildElement() == nullptr ||
+			readEffectValue(*root, "DurationSeconds", resource->_durationSeconds) == false || resource->_durationSeconds <= 0 ||
+			readEffectValue(*root, "FadeStartRatio", resource->_fadeStartRatio) == false || resource->_fadeStartRatio < 0 || resource->_fadeStartRatio >= 1)
+		{
+			DK_ASSERT_LOG(false, "Invalid effect duration, fade or layers: %s", effectPath.c_str());
+			return nullptr;
+		}
+
+		RenderModule& renderModule = DuckingEngine::getInstance().GetRenderModuleWritable();
+		DKVector<EffectLayer> layers;
+		for (const TiXmlElement* node = root->FirstChildElement(); node != nullptr; node = node->NextSiblingElement())
+		{
+			EffectLayer layer = {};
+			uint32 instanceCount = 0;
+			if (readEffectLayer(*node, layer, instanceCount) == false || instanceCount > UINT32_MAX - resource->_instanceCount)
+			{
+				DK_ASSERT_LOG(false, "Invalid effect layer %s: %s(%d)", node->Value(), effectPath.c_str(), node->Row());
+				return nullptr;
+			}
+			if (layer._shape == DK_EFFECT_RIBBON)
+			{
+				if (layers.empty() == false || node->NextSiblingElement() != nullptr)
+				{
+					DK_ASSERT_LOG(false, "Ribbon requires its own sample stream: %s(%d)", effectPath.c_str(), node->Row());
+					return nullptr;
+				}
+				resource->_isRibbon = true;
+			}
+			if (layer._shape == DK_EFFECT_BILLBOARD)
+			{
+				const char* texturePath = node->Attribute("Texture");
+				if (texturePath == nullptr || *texturePath == '\0')
+				{
+					DK_ASSERT_LOG(false, "Missing billboard texture: %s(%d)", effectPath.c_str(), node->Row());
+					return nullptr;
+				}
+				const ITextureRef texture = renderModule.loadAndCreateTexture(texturePath);
+				if (texture == nullptr)
+				{
+					DK_ASSERT_LOG(false, "Billboard texture load failed: %s", texturePath);
+					return nullptr;
+				}
+				layer._textureIndex = texture->getSRV();
+				resource->_textures.push_back(texture);
+			}
+			resource->_instanceCount += instanceCount;
+			layer._endInstanceIndex = resource->_instanceCount;
+			layers.push_back(layer);
+		}
+
+		resource->_effectLayers = renderModule.createStructuredBuffer(layers.data(), sizeof(EffectLayer), static_cast<uint32>(layers.size()), DK_DEBUG_NAME(L"EffectLayers"));
+		if (resource->_effectLayers == nullptr)
+			return nullptr;
+		_effectContainer.emplace(pathHash, resource);
+		return resource;
 	}
 
 	float2 parseFloat2FromString(const DKString& str)

@@ -59,19 +59,6 @@ float GrassRandom(uint hash)
     return float(hash & 0xffffu) / 65536.0f;
 }
 
-bool TerrainAvailableRelative(float2 relativeXZ)
-{
-    const float2 lod0SamplePosition = relativeXZ / _terrainSampleWorldSpacing;
-    const int2 lod0SampleRelativeIndex = int2(floor(lod0SamplePosition));
-    const int2 lod0SampleIndex = int2(_terrainCameraAnchorSampleX, _terrainCameraAnchorSampleZ) + lod0SampleRelativeIndex;
-    const int2 minimumSample = int2(_terrainMinimumSampleX, _terrainMinimumSampleZ);
-    if (any(lod0SampleIndex < minimumSample) || any(lod0SampleIndex > minimumSample + int2(_terrainCellCountX, _terrainCellCountZ)))
-        return false;
-
-    uint2 sectionIndex;
-    return ResolveTerrainSection(uint2(lod0SampleIndex - minimumSample), frac(lod0SamplePosition), sectionIndex);
-}
-
 float2 GrassFadeRange(uint2 relativeCell)
 {
     if (any((relativeCell & 1u) != 0u))

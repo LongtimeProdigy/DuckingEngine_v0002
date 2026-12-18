@@ -131,6 +131,7 @@ namespace DK
 
 			DKString _primitiveTopologyType;
 			bool _depthEnable = false;
+			bool _premultipliedAlpha = false;
 			const RenderTarget* _target = nullptr;
 			FillMode _fillMode = FillMode::SOLID;
 			CullMode _cullMode = CullMode::NONE;

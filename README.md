@@ -1,5 +1,7 @@
 # DuckingEngine
 
+**[엔진 사용설명서와 기능별 개발·테스트 가이드](docs/EngineManual.md)** · [실행과 조작](docs/EngineManual.md#start) · [기능별 바로가기](docs/EngineManual.md#index) · [문제 진단](docs/EngineManual.md#debug)
+
 Windows에서 C++과 DirectX 12로 개발 중인 액션 게임 엔진입니다. 실사 자연환경 렌더링을 목표로, **Forest Valley** 데모에서 지형 스트리밍, 절차적 식생, 대기 산란을 한 장면에 통합합니다.
 
 ![Forest Valley의 초지와 숲 경계. 전경의 잔디와 들꽃에서 뒤쪽 능선의 나무까지 이어지는 엔진 실행 화면](docs/images/forest-valley.png)

@@ -1,0 +1,7 @@
+<Effect DurationSeconds="1.2" FadeStartRatio="0.72">
+    <!-- 크기는 시작과 종료 시점의 반폭과 반높이이며 이동 거리와 상승량은 입자별 범위다. -->
+    <Billboard Texture="Effect/DustFlipbook.png" FrameColumns="4" FrameRows="4" Count="18" TerrainAligned="True"
+               Color="0.68 0.58 0.47" AlphaRange="0.63 1" Opacity="0.48" DepthFadeWorld="0.20"
+               LifetimeRatio="0.68 1" FadeInRatio="0.04" StartRadiusWorld="0.08" TravelWorld="0.40 1.78" Drag="5.5"
+               HalfWidthWorld="0.62 1.08" HalfHeightWorld="0.45 0.89" RiseWorld="0.40 1.02" SpinRadians="0.55"/>
+</Effect>

@@ -48,7 +48,7 @@ float4 cloudRayIntervals(float3 origin, float3 direction, float rayEnd)
     return float4(outer.x, inner.x, min(inner.x + inner.y, end), end);
 }
 
-// 월드 위치의 구름 밀도(0~1): 높이 프로파일 × shape 노이즈를 coverage로 문턱 처리한 뒤 detail 노이즈로 침식한다.
+// 카메라 상대 위치에서 높이 분포와 피복률, 가장자리 침식을 반영한 구름 밀도(0~1)를 반환한다.
 float cloudDensity(float3 positionRelative, float height)
 {
     const float heightRatio = (height - _cloudBaseHeight) / (_cloudTopHeight - _cloudBaseHeight);
@@ -57,26 +57,31 @@ float cloudDensity(float3 positionRelative, float height)
 
     const float2 worldXZ = getViewPosition().xz + positionRelative.xz - _cloudWindSpeedXZ * _time;
     const float2 weather = getTexture(_cloudWeatherIndex).SampleLevel(bilinearRepeatSampler, worldXZ / _cloudWeatherPeriod, 0.0f).rg;
+    // 전체 피복률이 0.5일 때 지역값을 유지하고, 0과 1에서는 모든 지역의 피복률을 각각 0과 1로 맞춘다.
     const float coverage = saturate(weather.r + (2.0f * _cloudCoverage - 1.0f));
     if (coverage <= 0.0f)
         return 0.0f;
 
-    // smoothstep(0.0f, 0.12f, heightRatio): 앞 인자는 바닥에서 12% 높이까지 0→1로 오르고
-    // smoothstep(lerp(0.36f, 0.64f, weather.y): k = 0이면 r = 0.36~0.64에서 끝나는 낮은 층적운
-    // lerp(0.64f, 1.0f, weather.y): k = 1이면 r = 0.64~1.0까지 가는 적운
-    const float profile = smoothstep(0.0f, 0.12f, heightRatio) * (1.0f - smoothstep(lerp(0.36f, 0.64f, weather.y), lerp(0.64f, 1.0f, weather.y), heightRatio));
-    
     const float3 cloudPosition = float3(worldXZ.x, height - _cloudBaseHeight, worldXZ.y);
     const Texture3D<float4> noise = getTexture3D(_cloudNoiseIndex);
     const float shape = noise.SampleLevel(bilinearRepeatSampler, cloudPosition / _cloudShapePeriod, 0.0f).r;
 
-    const float baseDensity = saturate((shape * profile - (1.0f - coverage)) / coverage);
+    // 하단 12%에서 부드럽게 나타나고, 구름 유형에 따라 위쪽 감쇠 구간을 36~64%에서 64~100%까지 옮긴다.
+    const float bottom = smoothstep(0.0f, 0.12f, heightRatio);
+    const float topStart = lerp(0.36f, 0.64f, weather.g);
+    const float topEnd = lerp(0.64f, 1.0f, weather.g);
+    const float top = 1.0f - smoothstep(topStart, topEnd, heightRatio);
+    const float profile = bottom * top;
+
+    const float profiledShape = shape * profile;
+    // 문턱 1 - coverage부터 1까지의 폭이 coverage이므로 이 값으로 나누면 최대 밀도 1이 유지된다.
+    const float baseDensity = saturate((profiledShape - (1.0f - coverage)) / coverage);
     if (baseDensity <= 0.0f)
         return 0.0f;
 
     const float erosionNoise = noise.SampleLevel(bilinearRepeatSampler, cloudPosition / _cloudDetailPeriod, 0.0f).g;
-    const float erosion = 0.25f * erosionNoise;
-    return saturate((baseDensity - erosion) / (1.0f - erosion));
+    const float erosion = 0.25f * erosionNoise; // 옅은 가장자리만 깎도록 침식 문턱을 최대 0.25로 제한한다.
+    return saturate((baseDensity - erosion) / (1.0f - erosion)); // 침식된 정도를 뺀 후에 노멀라이징
 }
 
 float cloudSunOpticalDepth(float3 positionRelative, float3 sunDirection, float sunRayEnd, uint sunStepCount)
@@ -107,6 +112,7 @@ float cloudSunOpticalDepth(float3 positionRelative, float3 sunDirection, float s
     return _cloudExtinction * columnDensity;
 }
 
+// 한 점 P에 닿는 햇빛이 구름을 지나며 얼마나 남는지(0~1)를 돌려주는 함수
 float sampleCloudSunTransmittance(float3 positionRelative, float heightAtDensity, float3 sunDirection)
 {
     if (_cloudShadowEnabled == 0u)
@@ -115,6 +121,7 @@ float sampleCloudSunTransmittance(float3 positionRelative, float heightAtDensity
     const float cloudTop = min(_cloudTopHeight, _atmosphereRadius - _densityReferenceRadius);
     const bool belowClouds = heightAtDensity <= _cloudBaseHeight;
     const bool aboveClouds = heightAtDensity >= cloudTop;
+    // 행성 중심에서 가장 가까운 점을 지난 뒤 광선은 중심에서 계속 멀어지므로 구름층에 다시 들어갈 수 없음
     if (aboveClouds && dot(positionRelative - _planetCentre, sunDirection) >= 0.0f)
         return 1.0f;
 

@@ -1,0 +1,19 @@
+<Effect DurationSeconds="0.68" FadeStartRatio="0.48">
+    <!-- 옅은 안개 뒤에 폭이 다른 분사와 작은 방울을 겹친다. -->
+    <Billboard Texture="Effect/DustFlipbook.png" FrameColumns="4" FrameRows="4" Count="5"
+               Color="0.18 0.002 0.005" AlphaRange="0.68 1" Opacity="0.28" DepthFadeWorld="0.10"
+               LifetimeRatio="0.48 0.80" FadeInRatio="0.035" StartRadiusWorld="0.02" TravelWorld="0.12 0.40" Drag="5"
+               HalfWidthWorld="0.32 0.66" HalfHeightWorld="0.24 0.48" RiseWorld="0.02 0.22" SpinRadians="0.82"/>
+    <Spray Count="42" Color="0.19 0.001 0.003" Opacity="0.96" LifetimeRatio="0.34 0.74"
+           StartRadiusWorld="0.02" TravelWorld="0.35 1.95" SpreadRadians="0.34" Drag="5.5" DropWorld="1.65"
+           HalfWidthWorld="0.006 0.029" HalfLengthWorld="0.04 0.31" MinHalfWidthPixels="0.65"/>
+    <Spray AgeRange="0.055 0.78" Count="28" Color="0.27 0.002 0.004" Opacity="0.97" LifetimeRatio="0.52 0.95"
+           StartRadiusWorld="0.01" TravelWorld="0.28 1.76" SpreadRadians="0.17" Drag="4.4" DropWorld="1.05"
+           HalfWidthWorld="0.008 0.024" HalfLengthWorld="0.07 0.32" MinHalfWidthPixels="0.75"/>
+    <Spray Count="124" Color="0.37 0.003 0.005" Opacity="0.94" LifetimeRatio="0.48 1"
+           StartRadiusWorld="0.01" TravelWorld="0.3 2.45" SpreadRadians="0.85" Drag="4.2" DropWorld="2.25"
+           HalfWidthWorld="0.003 0.016" HalfLengthWorld="0.01 0.095" MinHalfWidthPixels="0.85"/>
+    <Spray Count="48" Color="0.13 0.001 0.002" Opacity="0.9" LifetimeRatio="0.35 0.8"
+           StartRadiusWorld="0" TravelWorld="0.08 0.84" SpreadRadians="3.14" Drag="6.2" DropWorld="1.8"
+           HalfWidthWorld="0.004 0.021" HalfLengthWorld="0.01 0.08" MinHalfWidthPixels="0.65"/>
+</Effect>
