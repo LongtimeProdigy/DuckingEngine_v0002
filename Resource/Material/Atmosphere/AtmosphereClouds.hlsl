@@ -84,6 +84,7 @@ float cloudDensity(float3 positionRelative, float height)
     return saturate((baseDensity - erosion) / (1.0f - erosion)); // 침식된 정도를 뺀 후에 노멀라이징
 }
 
+// 점에서 sunDirection으로 sunRayEnd까지 구름층 안의 광학 깊이 τ = β·∫ρ ds를 구하고, 점 가까이를 촘촘히 보도록 구간마다 sunStepCount개를 제곱 간격으로 적분한다.
 float cloudSunOpticalDepth(float3 positionRelative, float3 sunDirection, float sunRayEnd, uint sunStepCount)
 {
     const float4 intervals = cloudRayIntervals(positionRelative, sunDirection, sunRayEnd);
@@ -112,7 +113,7 @@ float cloudSunOpticalDepth(float3 positionRelative, float3 sunDirection, float s
     return _cloudExtinction * columnDensity;
 }
 
-// 한 점 P에 닿는 햇빛이 구름을 지나며 얼마나 남는지(0~1)를 돌려주는 함수
+// 햇빛이 구름을 지나며 한 점 P에 닿는 양이 얼마나 남는지(0~1)를 돌려주는 함수. 단, 구름대기 위 또는 아래인 경우 구름 그림자 텍스처를 신뢰한다.
 float sampleCloudSunTransmittance(float3 positionRelative, float heightAtDensity, float3 sunDirection)
 {
     if (_cloudShadowEnabled == 0u)
@@ -125,10 +126,13 @@ float sampleCloudSunTransmittance(float3 positionRelative, float heightAtDensity
     if (aboveClouds && dot(positionRelative - _planetCentre, sunDirection) >= 0.0f)
         return 1.0f;
 
+    // 구름 그림자맵은 태양이 지구를 내려다 본 평면이기때문에 positionRelative를 해당 평면으로 투영해주어야 한다.
     const float3 shadowUp = cross(sunDirection, float3(1.0f, 0.0f, 0.0f));
     const float2 uv = float2(positionRelative.x, dot(positionRelative, shadowUp)) / _cloudWeatherPeriod + 0.5f;
+
     const float2 distanceToEdge = min(uv, 1.0f - uv);
     // 가장자리 두 텍셀에서 맵과 직접 계산을 섞어 카메라가 이동할 때 경계가 드러나지 않게 한다.
+    // 즉 가장자리 옆 2칸 이상은 100% 믿고, 가장자리 바로 옆 2칸 정도는 점점 덜 믿고, 맵 밖은 0%입니다.
     const float mapWeight = belowClouds || aboveClouds ? smoothstep(0.5f, 2.5f, min(distanceToEdge.x, distanceToEdge.y) * DK_CLOUD_SHADOW_SIZE) : 0.0f;
     float cachedTransmittance = 1.0f;
     if (mapWeight > 0.0f)

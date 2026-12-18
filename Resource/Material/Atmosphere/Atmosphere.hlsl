@@ -120,10 +120,11 @@ AtmosphereSegment evaluateAtmosphereInterval(const AtmosphereRay ray, float2 int
         }
     }
 
-    // 태양 inScatterning 계산
+    // 태양 inScatterning 계산 (일반 대기 + 구름의 Tranmittance 모두 적용)
     const float3 betaR = atmosphereRayleighScattering();
     const float3 betaM = atmosphereMieScattering();
-    result.inScattering += meanTransmittance * sunIrradiance * cloudSunTransmittance * (betaR * ray._rayleighPhase * segmentDensity.x + betaM * ray._miePhase * segmentDensity.y);
+    const float3 atmosphereTransmittancedRGB = sunIrradiance * meanTransmittance * (betaR * ray._rayleighPhase * segmentDensity.x + betaM * ray._miePhase * segmentDensity.y);
+    result.inScattering += atmosphereTransmittancedRGB * cloudSunTransmittance;
 
     // 대기에서 이미 산란된 빛이 모든 방향에서 균일하게 들어온다고 근사한다.
     const float3 multipleIncident = atmosphereMultipleIncident(heightAtDensity, sunRadialProjection);
