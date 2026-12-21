@@ -19,19 +19,33 @@
 #endif
 #define BLOCK(category)
 #define MAX_LOG_BUFFER_LENGTH 32768
-#define DK_LOG(text, ...)																			\
-{																									\
-	char buffer[MAX_LOG_BUFFER_LENGTH];																\
-	sprintf_s(buffer, MAX_LOG_BUFFER_LENGTH, "%s(%d): " text "\n", __FILE__, __LINE__, __VA_ARGS__);\
-	OutputDebugStringA(buffer);																		\
+// 로그 버퍼를 매크로 안에 두면 확장되는 곳마다 32KB 스택 슬롯이 생겨 디버그 빌드에서 스택을 소진하므로, 실패 경로에서만 호출되는 함수로 뺀다.
+#include <stdarg.h>
+#ifdef _DK_WINDOW_
+__declspec(noinline) inline void DKLogMessage(const char* file, const int line, const char* format, ...)
+{
+	char buffer[MAX_LOG_BUFFER_LENGTH];
+	int length = sprintf_s(buffer, MAX_LOG_BUFFER_LENGTH, "%s(%d): ", file, line);
+	va_list arguments;
+	va_start(arguments, format);
+	vsprintf_s(buffer + length, MAX_LOG_BUFFER_LENGTH - length, format, arguments);
+	va_end(arguments);
+	strcat_s(buffer, MAX_LOG_BUFFER_LENGTH, "\n");
+	OutputDebugStringA(buffer);
 }
-#define DK_WLOG(text, ...)												\
-{																		\
-	wchar_t buffer[MAX_LOG_BUFFER_LENGTH];								\
-	swprintf_s(buffer, MAX_LOG_BUFFER_LENGTH, text, __VA_ARGS__);		\
-	wcscat_s(buffer, MAX_LOG_BUFFER_LENGTH, L"\n");						\
-	OutputDebugStringW(buffer);											\
+__declspec(noinline) inline void DKLogMessageW(const wchar_t* format, ...)
+{
+	wchar_t buffer[MAX_LOG_BUFFER_LENGTH];
+	va_list arguments;
+	va_start(arguments, format);
+	vswprintf_s(buffer, MAX_LOG_BUFFER_LENGTH, format, arguments);
+	va_end(arguments);
+	wcscat_s(buffer, MAX_LOG_BUFFER_LENGTH, L"\n");
+	OutputDebugStringW(buffer);
 }
+#endif
+#define DK_LOG(text, ...) DKLogMessage(__FILE__, __LINE__, text, __VA_ARGS__)
+#define DK_WLOG(text, ...) DKLogMessageW(text, __VA_ARGS__)
 #define DK_ASSERT_LOG(condition, text, ...)								\
 {																		\
 	if ((condition) == false)													\
