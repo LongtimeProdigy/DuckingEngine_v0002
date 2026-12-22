@@ -46,6 +46,7 @@ namespace DK
         DK_ASSERT_LOG(std::isfinite(_cloudWeatherPeriod) && _cloudWeatherPeriod > 0.0f && std::isfinite(_cloudShapePeriod) && _cloudShapePeriod > 0.0f && std::isfinite(_cloudDetailPeriod) && _cloudDetailPeriod > 0.0f, "Invalid cloud noise scale");
         DK_ASSERT_LOG(std::isfinite(_cloudWindSpeedXZ[0]) && std::isfinite(_cloudWindSpeedXZ[1]), "Invalid cloud wind speed");
         DK_ASSERT_LOG(_cloudScatteringAlbedo >= 0.0f && _cloudScatteringAlbedo <= 1.0f, "Cloud scattering albedo must be in [0, 1]");
+        DK_ASSERT_LOG(_cloudHistoryWeight >= 0.0f && _cloudHistoryWeight < 1.0f, "Cloud history weight must be in [0, 1)");
     }
 
     void AtmosphereConstantBuffer::validate() const
@@ -127,6 +128,7 @@ namespace DK
 
 		_cloudNoisePass = renderModule.findRenderPass("CloudNoisePass");
 		_cloudShadowPass = renderModule.findRenderPass("AtmosphereCloudShadowPass");
+		_cloudSkyPass = renderModule.findRenderPass("AtmosphereCloudSkyPass");
 		_transmittancePass = renderModule.findRenderPass("AtmosphereTransmittancePass");
 		_multipleScatteringPass = renderModule.findRenderPass("AtmosphereMultipleScatteringPass");
 		_surfaceBouncePass = renderModule.findRenderPass("AtmosphereSurfaceBouncePass");
@@ -150,7 +152,7 @@ namespace DK
 				return false;
 		}
 
-		if (_cloudNoisePass == nullptr || _cloudShadowPass == nullptr || _transmittancePass == nullptr || _multipleScatteringPass == nullptr ||
+		if (_cloudNoisePass == nullptr || _cloudShadowPass == nullptr || _cloudSkyPass == nullptr || _transmittancePass == nullptr || _multipleScatteringPass == nullptr ||
 			_surfaceBouncePass == nullptr || _skyLightingPass == nullptr || _oceanPass == nullptr ||
 			_gbufferResolvePass == nullptr || _atmospherePass == nullptr || _bloomHorizontalPass == nullptr ||
 			_bloomVerticalPass == nullptr || _finalOutputPass == nullptr || _mainGeometryPass == nullptr ||
@@ -919,6 +921,7 @@ namespace DK
 			_sceneConstantBufferData._nearDistance = Camera::gMainCamera->getNearPlaneDistance();
 			_sceneConstantBufferData._rngState = static_cast<uint32>(gen());
 
+			_cloudConstantBufferData._cloudPreviousCameraWorldMatrix = _sceneConstantBufferData._cameraWorldMatrix;
 			Camera::gMainCamera->get_worldTransform().tofloat4x4(_sceneConstantBufferData._cameraWorldMatrix);
 			Camera::gMainCamera->getCameraWorldMatrix(_sceneConstantBufferData._cameraWorldMatrixInv);
 			Camera::gMainCamera->getCameraProjectionMatrix(_sceneConstantBufferData._cameraProjectionMatrix);
@@ -944,6 +947,21 @@ namespace DK
 			if (_cloudConstantBufferData._cloudShadowEnabled != cloudShadowEnabled)
 				_surfaceTransportValid = false;
 			_cloudConstantBufferData._cloudShadowEnabled = cloudShadowEnabled;
+			// 구름 하늘을 시간 누적할 때는 해상도가 바뀌면 이전 결과를 버리고 절반 해상도 텍스처를 다시 만든다.
+			if (_cloudConstantBufferData._cloudTemporalEnabled != 0u)
+			{
+				const uint32 skyWidth = (RenderModule::kWidth + 1u) / 2u;
+				const uint32 skyHeight = (RenderModule::kHeight + 1u) / 2u;
+				if (skyWidth != _cloudConstantBufferData._cloudSkyResolution[0] || skyHeight != _cloudConstantBufferData._cloudSkyResolution[1])
+				{
+					const bool created = createCloudSkyTextures(DuckingEngine::getInstance().GetRenderModuleWritable(), skyWidth, skyHeight);
+					DK_ASSERT_LOG(created, "Failed to create cloud sky textures");
+					_cloudConstantBufferData._cloudSkyResolution[0] = skyWidth;
+					_cloudConstantBufferData._cloudSkyResolution[1] = skyHeight;
+					_cloudConstantBufferData._cloudHistoryValid = 0u;
+				}
+			}
+			++_cloudConstantBufferData._cloudFrameCounter;
 #if defined(_DK_DEBUG_)
 			_cloudConstantBufferData.validate();
 #endif
@@ -1425,6 +1443,20 @@ namespace DK
                                 if (ImGui::Checkbox("##value", &enabled))
                                     _cloudConstantBufferData._cloudEnabled = enabled ? 1u : 0u;
                             });
+                            InspectorProperty("Step jitter", [&] {
+                                bool jitterEnabled = _cloudConstantBufferData._cloudStepJitterEnabled != 0u;
+                                if (ImGui::Checkbox("##value", &jitterEnabled))
+                                    _cloudConstantBufferData._cloudStepJitterEnabled = jitterEnabled ? 1u : 0u;
+                            });
+                            InspectorProperty("Temporal (half res)", [&] {
+                                bool temporalEnabled = _cloudConstantBufferData._cloudTemporalEnabled != 0u;
+                                if (ImGui::Checkbox("##value", &temporalEnabled))
+                                {
+                                    _cloudConstantBufferData._cloudTemporalEnabled = temporalEnabled ? 1u : 0u;
+                                    _cloudConstantBufferData._cloudHistoryValid = 0u;
+                                }
+                            });
+                            InspectorProperty("History weight", [&] { ImGui::SliderFloat("##value", &_cloudConstantBufferData._cloudHistoryWeight, 0.0f, 0.98f); });
                             InspectorProperty("Coverage", [&] { ImGui::SliderFloat("##value", &_cloudConstantBufferData._cloudCoverage, 0.0f, 1.0f); });
                             InspectorProperty("Wind XZ (m/s)", [&] { ImGui::DragFloat2("##value", _cloudConstantBufferData._cloudWindSpeedXZ, 0.1f, 0.0f, 0.0f, "%.1f"); });
                             const float3 cloudBase(atmosphere._planetCentre[0], atmosphere._planetCentre[1] + atmosphere._densityReferenceRadius + _cloudConstantBufferData._cloudBaseHeight, atmosphere._planetCentre[2]);
@@ -2156,6 +2188,56 @@ namespace DK
 		_cloudNoiseValid = true;
 	}
 
+	bool SceneRenderer::createCloudSkyTextures(RenderModule& renderModule, const uint32 width, const uint32 height)
+	{
+		// 첫 프레임에는 읽을 이전 결과가 없지만, 모든 프레임이 같은 상태에서 시작하도록 읽기 상태로 만든다.
+		const D3D12_RESOURCE_STATES readState = static_cast<D3D12_RESOURCE_STATES>(D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+		for (uint32 i = 0; i < DK_COUNT_OF(_cloudSkyRadiance); ++i)
+		{
+			_cloudSkyRadiance[i] = renderModule.createTexture(DK_DEBUG_NAME(i == 0 ? "CloudSkyRadiance0" : "CloudSkyRadiance1"), width, height, nullptr, 1, DXGI_FORMAT_R32G32B32A32_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, readState, true, true);
+			_cloudSkyTransmittance[i] = renderModule.createTexture(DK_DEBUG_NAME(i == 0 ? "CloudSkyTransmittance0" : "CloudSkyTransmittance1"), width, height, nullptr, 1, DXGI_FORMAT_R32G32B32A32_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, readState, true, true);
+			if (_cloudSkyRadiance[i] == nullptr || _cloudSkyTransmittance[i] == nullptr)
+				return false;
+		}
+		return true;
+	}
+
+	void SceneRenderer::updateCloudSky(RenderModule& renderModule)
+	{
+		if (_cloudConstantBufferData._cloudTemporalEnabled == 0u)
+		{
+			_cloudConstantBufferData._cloudHistoryValid = 0u;
+			return;
+		}
+
+		// 짝수·홀수 프레임이 번갈아 쓰고 읽는다. 이전 프레임 결과가 읽는 쪽이다.
+		const uint32 writeIndex = _cloudConstantBufferData._cloudFrameCounter & 1u;
+		const uint32 historyIndex = writeIndex ^ 1u;
+		const D3D12_RESOURCE_STATES readState = static_cast<D3D12_RESOURCE_STATES>(D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+		startRenderPass(renderModule, *_cloudSkyPass);
+		startPipelinePermutation("AtmosphereCloudSkyPipeline", static_cast<uint32>(_atmosphereQuality));
+		{
+			renderModule.resourceBarrierTransition(_cloudSkyRadiance[writeIndex], D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+			renderModule.resourceBarrierTransition(_cloudSkyTransmittance[writeIndex], D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+			setConstantBuffer("SceneConstantBuffer", _sceneConstantBuffer);
+			setConstantBuffer("AtmosphereConstantBuffer", _atmosphereConstantBuffer);
+			setConstantBuffer("ShadowCascadeConstantBuffer", _shadowCascadeConstantBuffer);
+			setConstantBuffer("CloudConstantBuffer", _cloudConstantBuffer);
+			setRootConstantParameter("_cloudSkyHistoryRadianceIndex", _cloudSkyRadiance[historyIndex]->getSRV());
+			setRootConstantParameter("_cloudSkyHistoryTransmittanceIndex", _cloudSkyTransmittance[historyIndex]->getSRV());
+			setRootConstantParameter("_cloudSkyRadianceUav", _cloudSkyRadiance[writeIndex]->getUAV());
+			setRootConstantParameter("_cloudSkyTransmittanceUav", _cloudSkyTransmittance[writeIndex]->getUAV());
+			renderModule.dispatch(_cloudConstantBufferData._cloudSkyResolution[0], _cloudConstantBufferData._cloudSkyResolution[1], 1u);
+			renderModule.resourceBarrierTransition(_cloudSkyRadiance[writeIndex], readState);
+			renderModule.resourceBarrierTransition(_cloudSkyTransmittance[writeIndex], readState);
+		}
+		endPipeline();
+		endRenderPass();
+
+		// 다음 프레임부터 이번 결과를 이전 프레임 결과로 쓸 수 있다.
+		_cloudConstantBufferData._cloudHistoryValid = 1u;
+	}
+
 	void SceneRenderer::updateCloudShadows(RenderModule& renderModule)
 	{
 		if (_cloudConstantBufferData._cloudShadowEnabled == 0u)
@@ -2440,6 +2522,7 @@ namespace DK
         updateAtmosphereMultipleScattering();
         updateSurfaceTransport();
         updateAtmosphereSkyLighting();
+        updateCloudSky(renderModule);
 
         //RaytracingRenderer& raytracingRenderer = DuckingEngine::getInstance().GetRaytracingRendererWritable();
         //const bool raytraced = raytracingRenderer.updateRaytracingRenderer(renderModule);
@@ -2613,6 +2696,12 @@ namespace DK
 				renderModule.resourceBarrierTransition(lighting->getTextureBuffer(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
 				setRootConstantParameter("_lightingIndex", lighting->getSRV());
 				setRootConstantParameter("_sceneDepthIndex", gbuffer._depth._texture->getSRV());
+				if (_cloudConstantBufferData._cloudTemporalEnabled != 0u)
+				{
+					const uint32 cloudSkyWriteIndex = _cloudConstantBufferData._cloudFrameCounter & 1u;
+					setRootConstantParameter("_cloudSkyRadianceIndex", _cloudSkyRadiance[cloudSkyWriteIndex]->getSRV());
+					setRootConstantParameter("_cloudSkyTransmittanceIndex", _cloudSkyTransmittance[cloudSkyWriteIndex]->getSRV());
+				}
 				setConstantBuffer("SceneConstantBuffer", _sceneConstantBuffer);
 				setConstantBuffer("AtmosphereConstantBuffer", _atmosphereConstantBuffer);
 				setConstantBuffer("ShadowCascadeConstantBuffer", _shadowCascadeConstantBuffer);

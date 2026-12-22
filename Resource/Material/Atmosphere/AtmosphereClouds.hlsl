@@ -113,12 +113,13 @@ float cloudSunOpticalDepth(float3 positionRelative, float3 sunDirection, float s
     return _cloudExtinction * columnDensity;
 }
 
-// 햇빛이 구름을 지나며 한 점 P에 닿는 양이 얼마나 남는지(0~1)를 돌려주는 함수. 단, 구름대기 위 또는 아래인 경우 구름 그림자 텍스처를 신뢰한다.
+// 점에서 태양까지 구름이 가린 뒤 남는 빛의 비율(0~1): 그림자 맵을 읽고 맵 가장자리·구름층 안은 직접 적분으로 대신한다.
 float sampleCloudSunTransmittance(float3 positionRelative, float heightAtDensity, float3 sunDirection)
 {
     if (_cloudShadowEnabled == 0u)
         return 1.0f;
 
+#if 1
     const float cloudTop = min(_cloudTopHeight, _atmosphereRadius - _densityReferenceRadius);
     const bool belowClouds = heightAtDensity <= _cloudBaseHeight;
     const bool aboveClouds = heightAtDensity >= cloudTop;
@@ -132,7 +133,7 @@ float sampleCloudSunTransmittance(float3 positionRelative, float heightAtDensity
 
     const float2 distanceToEdge = min(uv, 1.0f - uv);
     // 가장자리 두 텍셀에서 맵과 직접 계산을 섞어 카메라가 이동할 때 경계가 드러나지 않게 한다.
-    // 즉 가장자리 옆 2칸 이상은 100% 믿고, 가장자리 바로 옆 2칸 정도는 점점 덜 믿고, 맵 밖은 0%입니다.
+    // 즉 가장자리 옆 2텍셀 이상은 100% 믿고, 가장자리 바로 옆 2텍셀 정도는 점점 덜 믿고, 맵 밖은 0%입니다.
     const float mapWeight = belowClouds || aboveClouds ? smoothstep(0.5f, 2.5f, min(distanceToEdge.x, distanceToEdge.y) * DK_CLOUD_SHADOW_SIZE) : 0.0f;
     float cachedTransmittance = 1.0f;
     if (mapWeight > 0.0f)
@@ -147,6 +148,9 @@ float sampleCloudSunTransmittance(float3 positionRelative, float heightAtDensity
     // 맵 밖이나 구름층 내부에서는 전체 구간 대신 현재 위치 앞의 밀도만 낮은 해상도로 적분한다.
     const float direct = exp(-cloudSunOpticalDepth(positionRelative, sunDirection, FLOAT_MAX, cloudSunStepCount / 2u));
     return lerp(direct, cachedTransmittance, mapWeight);
+#else
+    return exp(-cloudSunOpticalDepth(positionRelative, sunDirection, FLOAT_MAX, cloudSunStepCount / 2u));
+#endif
 }
 
 #endif

@@ -11,6 +11,10 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     if (id.x >= DK_CLOUD_SHADOW_SIZE || id.y >= DK_CLOUD_SHADOW_SIZE)
         return;
 
+    // 태양 쪽에서 행성을 내려다본 평행 투영 맵이다. 텍스처 중심(uv 0.5, 0.5)이 카메라 위치이고, 한 변은 DK_CLOUD_SHADOW_SIZE칸이다.
+    // 각 텍셀은 태양 광선 한 줄을 대표하며, 그 광선이 구름층을 지날 때의 투과율을 R = 태양 반대쪽(-s), G = 태양 쪽(+s)으로 나눠 저장한다.
+    // 읽는 쪽은 점이 구름층 아래면 G만, 위에서 층을 향하면 R·G를 쓴다. 따라서 맵이 놓이는 평면은 광선의 앞/뒤 경계가 되도록 반드시 행성 중심 C를 지나는 평면(s에 수직)으로 잡는다.
+
     const float3 sunDirection = atmosphereSunDirection();
     const float3 shadowUp = cross(sunDirection, float3(1.0f, 0.0f, 0.0f));
     const float texelWorldSize = _cloudWeatherPeriod / DK_CLOUD_SHADOW_SIZE;

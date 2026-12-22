@@ -1,0 +1,4 @@
+Resource/Effect/DustFlipbook.png
+OpenAI ImageGen (built-in)
+
+Square game VFX flipbook, exactly 4 columns × 4 rows on transparent background, 16 equal square cells without lines or labels. One photorealistic light tan soil dust puff per cell, centered with transparent padding on all sides. Row-major time sequence of the same softly lit volumetric dust expanding, curling, thinning into wisps. Fine turbulence, diffuse semitransparent edges, no ground, no shadow, no debris, no fire.

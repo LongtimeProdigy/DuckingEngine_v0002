@@ -207,6 +207,13 @@
             <Shader Entry="CSFilter">Material/Atmosphere/AtmosphereSkyLightingCS.hlsl</Shader>
         </ComputePipeline>
     </RenderPass>
+    <RenderPass Name="AtmosphereCloudSkyPass">
+        <ComputePipeline Name="AtmosphereCloudSkyPipeline">
+            <Permutation Name="ATMOSPHERE_LOW_QUALITY" Values="0,1"/>
+            <RootConstant Buffer="AtmosphereCloudSkyConstants"/>
+            <Shader Entry="CSMain">Material/Atmosphere/AtmosphereCloudSkyCS.hlsl</Shader>
+        </ComputePipeline>
+    </RenderPass>
     <RenderPass Name="AtmosphereRenderPass" Target="Atmosphere" Load="Load">
 		<Pipeline Name="AtmospherePipeline" PrimitiveTopologyType="Triangle" DepthEnable="False" FillMode="Solid">
 			<Permutation Name="ATMOSPHERE_LOW_QUALITY" Values="0,1"/>

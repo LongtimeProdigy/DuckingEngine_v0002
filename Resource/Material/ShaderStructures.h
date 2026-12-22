@@ -202,7 +202,15 @@ DK_SHADER_CBUFFER(CloudConstantBuffer, b3)
     DK_SHADER_UINT _cloudShadowIndex DK_SHADER_DEFAULT(0);
     DK_SHADER_UINT _cloudShadowEnabled DK_SHADER_DEFAULT(0);
     DK_SHADER_UINT _cloudEnabled DK_SHADER_DEFAULT(1u);
-    DK_SHADER_UINT _cloudPadding1 DK_SHADER_DEFAULT(0);
+    DK_SHADER_UINT _cloudStepJitterEnabled DK_SHADER_DEFAULT(1u); // 0이 아니면 레이마치 스텝 경계를 픽셀마다 흔들어 먼 구름의 줄무늬를 노이즈로 바꾼다.
+    // 하늘 픽셀의 구름을 절반 해상도로 그려 프레임마다 누적한다. 이전 카메라 행렬은 누적 결과를 현재 시선으로 되짚는 데 쓴다.
+    float4x4 _cloudPreviousCameraWorldMatrix;
+    DK_SHADER_UINT _cloudTemporalEnabled DK_SHADER_DEFAULT(0);
+    DK_SHADER_UINT _cloudFrameCounter DK_SHADER_DEFAULT(0);
+    DK_SHADER_UINT _cloudHistoryValid DK_SHADER_DEFAULT(0);
+    float _cloudHistoryWeight DK_SHADER_DEFAULT(0.9f);  // 이전 프레임 결과의 비중. 클수록 매끄럽지만 잔상이 길다.
+    DK_SHADER_UINT2(_cloudSkyResolution) DK_SHADER_DEFAULT2(0, 0);
+    DK_SHADER_UINT2(_cloudPadding2) DK_SHADER_DEFAULT2(0, 0);
 
 #if defined(__cplusplus) && defined(_DK_DEBUG_)
     void validate() const;
@@ -574,13 +582,18 @@ struct GpuAssertRecord
     static_assert(offsetof(SkinnedMeshVertex, _boneIndices) == 32);
     static_assert(offsetof(SkinnedMeshVertex, _boneWeights) == 48);
     static_assert(sizeof(SceneConstantBuffer) == 224);
-    static_assert(sizeof(CloudConstantBuffer) == 64);
+    static_assert(sizeof(CloudConstantBuffer) == 160);
     static_assert(offsetof(CloudConstantBuffer, _cloudWeatherIndex) == 28);
     static_assert(offsetof(CloudConstantBuffer, _cloudWindSpeedXZ) == 32);
     static_assert(offsetof(CloudConstantBuffer, _cloudNoiseIndex) == 40);
     static_assert(offsetof(CloudConstantBuffer, _cloudShadowIndex) == 48);
     static_assert(offsetof(CloudConstantBuffer, _cloudShadowEnabled) == 52);
     static_assert(offsetof(CloudConstantBuffer, _cloudEnabled) == 56);
+    static_assert(offsetof(CloudConstantBuffer, _cloudStepJitterEnabled) == 60);
+    static_assert(offsetof(CloudConstantBuffer, _cloudPreviousCameraWorldMatrix) == 64);
+    static_assert(offsetof(CloudConstantBuffer, _cloudTemporalEnabled) == 128);
+    static_assert(offsetof(CloudConstantBuffer, _cloudHistoryWeight) == 140);
+    static_assert(offsetof(CloudConstantBuffer, _cloudSkyResolution) == 144);
     static_assert(offsetof(SceneConstantBuffer, _cameraWorldMatrix) == 32);
     static_assert(sizeof(AtmosphereAbsorptionLayer) == 32, "Match HLSL absorption layer");
     static_assert(sizeof(ShadowCascade) == 80, "Match HLSL cascade layout");

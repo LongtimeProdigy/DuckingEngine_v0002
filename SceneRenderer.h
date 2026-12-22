@@ -58,6 +58,8 @@ namespace DK
 		bool initialize_createSceneConstantBuffer();
 		void updateCloudNoise(RenderModule& renderModule);
 		void updateCloudShadows(RenderModule& renderModule);
+		bool createCloudSkyTextures(RenderModule& renderModule, uint32 width, uint32 height);
+		void updateCloudSky(RenderModule& renderModule);
 		void updateAtmosphereTransmittanceLut();
         void updateAtmosphereSkyLighting();
         void updateAtmosphereMultipleScattering();
@@ -79,6 +81,7 @@ namespace DK
 
 		RenderPass* _cloudNoisePass = nullptr;
 		RenderPass* _cloudShadowPass = nullptr;
+		RenderPass* _cloudSkyPass = nullptr;
 		RenderPass* _transmittancePass = nullptr;
 		RenderPass* _multipleScatteringPass = nullptr;
 		RenderPass* _surfaceBouncePass = nullptr;
@@ -132,6 +135,8 @@ namespace DK
         ITextureRef _cloudNoise;
         ITextureRef _cloudWeather;
         ITextureRef _cloudShadow;
+        ITextureRef _cloudSkyRadiance[2];       // 절반 해상도 구름 하늘의 산란광. 프레임마다 번갈아 쓰고 읽는다.
+        ITextureRef _cloudSkyTransmittance[2];  // 절반 해상도 구름 하늘의 투과율
         bool _cloudNoiseValid = false;
 
         // Atmosphere
