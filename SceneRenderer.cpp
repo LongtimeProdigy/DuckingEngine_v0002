@@ -170,13 +170,6 @@ namespace DK
 			return definition._colorCount == 3 && definition._depth._srv &&
 				definition._colors[0]._srv && definition._colors[1]._srv && definition._colors[2]._srv;
 		};
-		const DKFunction<bool(const RenderPassInstance&)> isCapture = [&](const RenderPassInstance& pass)
-		{
-			const RenderTarget* target = pass._binding._target;
-			return hasGeometryOutputs(target) && target->_definition._size == Size::Fixed
-				&& target->_definition._depth._format == DXGI_FORMAT_D32_FLOAT_S8X24_UINT
-				&& pass._binding._store == RenderPassStoreAction::ShaderRead;
-		};
 		const RenderTarget* gbuffer = _mainGeometryPass->_binding._target;
 		if (hasGeometryOutputs(gbuffer) == false || gbuffer->_definition._size != Size::Window || _oceanPass->_binding._target != gbuffer
 			|| gbuffer->_definition._depth._format != DXGI_FORMAT_D32_FLOAT_S8X24_UINT
@@ -184,9 +177,15 @@ namespace DK
 			return false;
 
 		static_assert(DK_SHADOW_CASCADE_MAP_SIZE > 0u && DK_SHADOW_CASCADE_MAP_SIZE % (2u * SURFACE_BOUNCE_GRID) == 0u);
-		for (const RenderPassInstance* pass : _shadowCascadePasses)
+		for (uint32 cascadeIndex = 0; cascadeIndex < DK_SHADOW_CASCADE_COUNT; ++cascadeIndex)
 		{
-			if (isCapture(*pass) == false)
+			// 마지막 캐스케이드만 지면 반사광 계산에 쓸 표면 정보를 담고, 나머지는 깊이만 담는다.
+			const RenderPassInstance* pass = _shadowCascadePasses[cascadeIndex];
+			const RenderTarget* target = pass->_binding._target;
+			const bool validOutputs = cascadeIndex == DK_LAST_SHADOW_CASCADE_INDEX
+				? hasGeometryOutputs(target) && target->_definition._depth._format == DXGI_FORMAT_D32_FLOAT_S8X24_UINT
+				: target != nullptr && target->_definition._colorCount == 0 && target->_definition._depth._srv && target->_definition._depth._format == DXGI_FORMAT_D32_FLOAT;
+			if (validOutputs == false || target->_definition._size != Size::Fixed || pass->_binding._store != RenderPassStoreAction::ShaderRead)
 				return false;
 
 			const RenderPassTargets& map = pass->_binding._target->_targets;
@@ -1474,13 +1473,13 @@ namespace DK
                             InspectorProperty("Reflected light strength", [&] { ImGui::SliderFloat("##value", &atmosphere._surfaceBounceStrength, 0.0f, 2.0f); });
                             InspectorProperty("Max cascade half-width (m)", [&] { ImGui::InputFloat("##value", &_shadowCascadeMaxExtent); });
                             InspectorProperty("Cascade depth (m)", [&] { ImGui::InputFloat("##value", &_shadowCascadeDepth); });
-                            InspectorProperty("Shadow bias (m)", [&] { ImGui::InputFloat("##value", &_shadowCascadeConstantBufferData._shadowBias); });
+                            InspectorProperty("Shadow normal bias (texels)", [&] { ImGui::InputFloat("##value", &_shadowCascadeConstantBufferData._shadowBiasTexelCount); });
                             InspectorProperty("Bounce samples", [&] { ImGui::SliderInt("##value", reinterpret_cast<int*>(&atmosphere._surfaceBounceSamples), 8, static_cast<int>(SURFACE_BOUNCE_MAX_SAMPLES)); });
 #if defined(_DK_DEBUG_)
                             validateShadowCascadeParameters();
                             atmosphere.validate();
 #endif
-                            ImGui::TextWrapped("Four 512x512 shadow cascades (1/8, 1/4, 1/2, full half-width), with blended boundaries. The outer capture feeds the 16x16x16 bounce field.");
+                            ImGui::TextWrapped("Four 2048x2048 shadow cascades (1/64, 1/16, 1/4, full half-width), with blended boundaries. The outer capture feeds the 16x16x16 bounce field.");
                         }
                         if (ImGui::CollapsingHeader("Gas absorption layers"))
                         {
@@ -1670,7 +1669,7 @@ namespace DK
         DK_ASSERT_LOG(std::isfinite(_shadowCascadeDepth) && _shadowCascadeDepth > 0.0f, "Invalid _shadowCascadeDepth=%g", _shadowCascadeDepth);
         DK_ASSERT_LOG(2.0f * _shadowCascadeMaxExtent / SURFACE_BOUNCE_GRID >= SURFACE_BOUNCE_MIN_CELL_WORLD_SIZE, "Surface bounce cell is too small: _shadowCascadeMaxExtent=%g, grid=%u, minimum cell size=%g", _shadowCascadeMaxExtent, SURFACE_BOUNCE_GRID, SURFACE_BOUNCE_MIN_CELL_WORLD_SIZE);
         const ShadowCascadeConstantBuffer& shadowCascades = _shadowCascadeConstantBufferData;
-        DK_ASSERT_LOG(std::isfinite(shadowCascades._shadowBias) && shadowCascades._shadowBias >= 0.0f, "Invalid _shadowBias=%g", shadowCascades._shadowBias);
+        DK_ASSERT_LOG(std::isfinite(shadowCascades._shadowBiasTexelCount) && shadowCascades._shadowBiasTexelCount >= 0.0f, "Invalid _shadowBiasTexelCount=%g", shadowCascades._shadowBiasTexelCount);
     }
 #endif
 
@@ -1699,7 +1698,7 @@ namespace DK
         };
         for (uint32 cascadeIndex = 0; cascadeIndex < DK_SHADOW_CASCADE_COUNT; ++cascadeIndex)
         {
-            const float extent = _shadowCascadeMaxExtent / float(1u << (DK_LAST_SHADOW_CASCADE_INDEX - cascadeIndex));
+            const float extent = _shadowCascadeMaxExtent / float(1u << (2u * (DK_LAST_SHADOW_CASCADE_INDEX - cascadeIndex)));
             const RenderPassTargets& map = _shadowCascadePasses[cascadeIndex]->_binding._target->_targets;
             const float cell = 2.0f * extent / DK_SHADOW_CASCADE_MAP_SIZE;
             const float snapRight = std::round(doublePrecisionDot(cameraPosition, right) / cell) * cell - doublePrecisionDot(cameraPosition, right);
@@ -1729,12 +1728,17 @@ namespace DK
 			_shadowCascadeSceneConstantsData[cascadeIndex] = scene;
 			_shadowCascadeSceneConstantBuffers[cascadeIndex]->upload(&scene);
 
+            // 깊이 전용 캐스케이드는 표면 정보 텍스처가 없어 무효 인덱스를 넣는다.
+            const bool hasSurfaceData = map._colorCount != 0;
             shadowCascades._shadowCascades[cascadeIndex] = {
                 { right.x, right.y, right.z, extent },
                 { up.x, up.y, up.z, extent },
                 { directionalLightDir.x, directionalLightDir.y, directionalLightDir.z, depth },
                 { origin.x, origin.y, origin.z, 0.0f },
-                map._colors[0]._texture->getSRV(), map._colors[1]._texture->getSRV(), map._colors[2]._texture->getSRV(), map._depth._texture->getSRV()
+                hasSurfaceData ? map._colors[0]._texture->getSRV() : UINT32_MAX,
+                hasSurfaceData ? map._colors[1]._texture->getSRV() : UINT32_MAX,
+                hasSurfaceData ? map._colors[2]._texture->getSRV() : UINT32_MAX,
+                map._depth._texture->getSRV()
             };
         }
         _shadowCascadeConstantBuffer->upload(&shadowCascades);
@@ -1805,6 +1809,8 @@ namespace DK
         RenderModule& currentRenderModule = renderModule;
 		if (_renderLocalScene)
 		{
+			// 깊이 전용 패스는 픽셀 셰이더가 없는 파이프라인에 머티리얼 상수 버퍼를 묶지 않는다.
+			const bool writesColor = gCurrentBindedRenderPass->_binding._target->_definition._colorCount != 0;
 #if 0
 			startPipeline("SkyDomePipeline");
 			{
@@ -1828,7 +1834,8 @@ namespace DK
 				SceneManager& sceneManager = DuckingEngine::getInstance().getSceneManagerWritable();
 				SceneManager::Terrain& terrain = sceneManager.getTerrainWritable();
 				Material* material = terrain._material.get();
-				setConstantBuffer(material->get_materialNameHash(), material->get_parameterBufferForGPUWritable());
+				if (writesColor)
+					setConstantBuffer(material->get_materialNameHash(), material->get_parameterBufferForGPUWritable());
 				setConstantBuffer("TerrainStreamingConstants", terrain._streamingBuffer);
 
 				const ShaderParameter* meshParameter = gCurrentBindedPipeline->getShaderParameter("TerrainMeshConstantBuffer");
@@ -2007,7 +2014,8 @@ namespace DK
 							const SkinnedMeshModel::SubMeshType& subMesh = subMeshes[subMeshIndex];
 
 							const Material* material = subMesh._material.get();
-							setConstantBuffer(material->get_materialNameHash(), material->get_parameterBufferForGPU());
+							if (writesColor)
+								setConstantBuffer(material->get_materialNameHash(), material->get_parameterBufferForGPU());
 
 							renderModule.setVertexBuffers(0, 1, subMesh._vertexBufferView.get());
 							renderModule.setIndexBuffer(subMesh._indexBufferView.get());

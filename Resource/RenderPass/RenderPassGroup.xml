@@ -20,29 +20,20 @@
 		<RenderTarget Name="Bloom" Size="Window">
 			<Color Name="Color" Format="R32G32B32A32_FLOAT" SRV="True"/>
 		</RenderTarget>
-		<RenderTarget Name="ShadowCascade3" Width="512" Height="512">
+		<RenderTarget Name="ShadowCascade3" Width="2048" Height="2048">
 			<Color Name="Albedo" Format="R16G16B16A16_FLOAT" SRV="True"/>
 			<Color Name="Normal" Format="R16G16B16A16_FLOAT" SRV="True"/>
 			<Color Name="Material" Format="R16G16B16A16_FLOAT" SRV="True"/>
 			<Depth Format="D32_FLOAT_S8X24_UINT" SRV="True"/>
 		</RenderTarget>
-		<RenderTarget Name="ShadowCascade0" Width="512" Height="512">
-			<Color Name="Albedo" Format="R16G16B16A16_FLOAT" SRV="True"/>
-			<Color Name="Normal" Format="R16G16B16A16_FLOAT" SRV="True"/>
-			<Color Name="Material" Format="R16G16B16A16_FLOAT" SRV="True"/>
-			<Depth Format="D32_FLOAT_S8X24_UINT" SRV="True"/>
+		<RenderTarget Name="ShadowCascade0" Width="2048" Height="2048">
+			<Depth Format="D32_FLOAT" SRV="True"/>
 		</RenderTarget>
-		<RenderTarget Name="ShadowCascade1" Width="512" Height="512">
-			<Color Name="Albedo" Format="R16G16B16A16_FLOAT" SRV="True"/>
-			<Color Name="Normal" Format="R16G16B16A16_FLOAT" SRV="True"/>
-			<Color Name="Material" Format="R16G16B16A16_FLOAT" SRV="True"/>
-			<Depth Format="D32_FLOAT_S8X24_UINT" SRV="True"/>
+		<RenderTarget Name="ShadowCascade1" Width="2048" Height="2048">
+			<Depth Format="D32_FLOAT" SRV="True"/>
 		</RenderTarget>
-		<RenderTarget Name="ShadowCascade2" Width="512" Height="512">
-			<Color Name="Albedo" Format="R16G16B16A16_FLOAT" SRV="True"/>
-			<Color Name="Normal" Format="R16G16B16A16_FLOAT" SRV="True"/>
-			<Color Name="Material" Format="R16G16B16A16_FLOAT" SRV="True"/>
-			<Depth Format="D32_FLOAT_S8X24_UINT" SRV="True"/>
+		<RenderTarget Name="ShadowCascade2" Width="2048" Height="2048">
+			<Depth Format="D32_FLOAT" SRV="True"/>
 		</RenderTarget>
 		<RenderTarget Name="BackBuffer" Source="SwapChain"/>
 	</RenderTargets>
@@ -157,6 +148,48 @@
 			</LayoutInfo>
 			<VertexShader Entry="VSMainLine">Material\DebugDrawElement.hlsl</VertexShader>
 			<PixelShader Entry="PSMain">Material\DebugDrawElement.hlsl</PixelShader>
+		</Pipeline>
+	</RenderPass>
+
+	<!-- 색상 없이 깊이만 쓰는 섀도 캐스케이드용. 파이프라인 이름은 MainRenderPass와 같아야 drawSceneGeometry가 함께 쓴다. -->
+	<RenderPass Name="ShadowDepthRenderPass" Target="ShadowCascade0" Load="Load">
+		<Pipeline Name="TerrainClipmapPipeline" PrimitiveTopologyType="Triangle" DepthEnable="True" FillMode="Solid" CullMode="Back">
+			<LayoutInfo>
+				<Element Type="float2">POSITION</Element>
+			</LayoutInfo>
+			<VertexShader Entry="VSMain">Material\TerrainClipMap.hlsl</VertexShader>
+		</Pipeline>
+
+		<Pipeline Name="StaticMeshStandardPipeline" PrimitiveTopologyType="Triangle" DepthEnable="True" FillMode="Solid" CullMode="Back">
+			<LayoutInfo>
+				<Element Type="float3">POSITION</Element>
+				<Element Type="float3">NORMAL</Element>
+				<Element Type="float2">TEXCOORD</Element>
+			</LayoutInfo>
+			<VertexShader Entry="VSMain">Material\StaticMeshStandard.hlsl</VertexShader>
+			<PixelShader Entry="PSMainShadow">Material\StaticMeshStandard.hlsl</PixelShader>
+		</Pipeline>
+
+		<Pipeline Name="StaticMeshInstancedPipeline" PrimitiveTopologyType="Triangle" DepthEnable="True" FillMode="Solid" CullMode="Back">
+			<RootConstant Buffer="StaticMeshInstanceConstants"/>
+			<LayoutInfo>
+				<Element Type="float3">POSITION</Element>
+				<Element Type="float3">NORMAL</Element>
+				<Element Type="float2">TEXCOORD</Element>
+			</LayoutInfo>
+			<VertexShader Entry="VSMainInstanced">Material\StaticMeshStandard.hlsl</VertexShader>
+			<PixelShader Entry="PSMainShadow">Material\StaticMeshStandard.hlsl</PixelShader>
+		</Pipeline>
+
+		<Pipeline Name="SkinnedMeshStandardPipeline" PrimitiveTopologyType="Triangle" DepthEnable="True" FillMode="Solid" CullMode="Back">
+			<LayoutInfo>
+				<Element Type="float3">POSITION</Element>
+				<Element Type="float3">NORMAL</Element>
+				<Element Type="float2">TEXCOORD</Element>
+				<Element Type="uint4">BONEINDEXES</Element>
+				<Element Type="float4">BONEWEIGHTS</Element>
+			</LayoutInfo>
+			<VertexShader Entry="VSMain">Material\SkinnedMeshStandard.hlsl</VertexShader>
 		</Pipeline>
 	</RenderPass>
 
@@ -275,7 +308,7 @@
 
 	<RenderPassInstance Name="MainGeometryClearPass" Pass="MainRenderPass" Target="GBuffer" Load="Clear"/>
 	<RenderPassInstance Name="ShadowCascadePass3" Pass="MainRenderPass" Target="ShadowCascade3" Load="Clear" Store="ShaderRead"/>
-	<RenderPassInstance Name="ShadowCascadePass0" Pass="MainRenderPass" Target="ShadowCascade0" Load="Clear" Store="ShaderRead"/>
-	<RenderPassInstance Name="ShadowCascadePass1" Pass="MainRenderPass" Target="ShadowCascade1" Load="Clear" Store="ShaderRead"/>
-	<RenderPassInstance Name="ShadowCascadePass2" Pass="MainRenderPass" Target="ShadowCascade2" Load="Clear" Store="ShaderRead"/>
+	<RenderPassInstance Name="ShadowCascadePass0" Pass="ShadowDepthRenderPass" Target="ShadowCascade0" Load="Clear" Store="ShaderRead"/>
+	<RenderPassInstance Name="ShadowCascadePass1" Pass="ShadowDepthRenderPass" Target="ShadowCascade1" Load="Clear" Store="ShaderRead"/>
+	<RenderPassInstance Name="ShadowCascadePass2" Pass="ShadowDepthRenderPass" Target="ShadowCascade2" Load="Clear" Store="ShaderRead"/>
 </RenderPassGroup>

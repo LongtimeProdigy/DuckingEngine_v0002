@@ -1303,13 +1303,17 @@ namespace DK
 				return false;
 			D3D12_SHADER_BYTECODE pixelShaderView = {};
 			RenderResourcePtr<IDxcBlob> pixelShader = nullptr;
-			success = loadShader(
-				pipelineCreateInfo._pixelShaderPath.c_str(), pipelineCreateInfo._pixelShaderEntry.c_str(),
-				ShaderType::PixelShader,
-				pixelShader, pixelShaderView
-			);
-			if (success == false)
-				return false;
+			// 깊이 전용 파이프라인은 픽셀 셰이더가 없다.
+			if (pipelineCreateInfo._pixelShaderPath.empty() == false)
+			{
+				success = loadShader(
+					pipelineCreateInfo._pixelShaderPath.c_str(), pipelineCreateInfo._pixelShaderEntry.c_str(),
+					ShaderType::PixelShader,
+					pixelShader, pixelShaderView
+				);
+				if (success == false)
+					return false;
+			}
 
 			if (prepareRootSignature() == false)
 				return false;

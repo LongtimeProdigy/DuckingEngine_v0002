@@ -68,7 +68,7 @@ AtmosphereSegment evaluateAtmosphereInterval(const AtmosphereRay ray, float2 int
     const float sunRadialProjection = atmosphereRadialProjection(samplePoint, ray._sunDirection, heightAtDensity);
     const float4 sunDensityColumns = atmosphereSunOpticalDepth(heightAtDensity, sunRadialProjection, sunLength);
 
-    const float sunVisibility = evaluateSurfaceSunVisibility(samplePoint, false);
+    const float sunVisibility = evaluateSurfaceSunVisibility(samplePoint, 0.0f, false);
     const float3 meanTransmittance = atmosphereIntervalMeanTransmittance(opticalDepth, result.transmittance);
     const float3 sunIrradiance = atmosphereSunIrradiance() * sunVisibility * exp(-atmosphereOpticalExtinction(sunDensityColumns));
     float cloudSunTransmittance = 1.0f;
