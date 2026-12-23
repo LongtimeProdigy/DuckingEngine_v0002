@@ -329,4 +329,11 @@ float3 atmosphereViewRayDirection(float2 uv)
     return normalize(rayDirToNearPlane);
 }
 
+// 구름 하늘 텍스처를 읽을 uv를 텍셀 중심 범위로 제한해 반환한다. repeat sampler가 화면 반대편 텍셀을 섞지 않게 한다.
+float2 clampCloudSkyUV(float2 uv)
+{
+    const float2 halfTexelUV = 0.5f / float2(_cloudSkyResolution);
+    return clamp(uv, halfTexelUV, 1.0f - halfTexelUV);
+}
+
 #endif

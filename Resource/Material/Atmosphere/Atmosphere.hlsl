@@ -76,8 +76,9 @@ float4 PSMain(VS_OUTPUT input) : SV_TARGET
     // 하늘 픽셀은 절반 해상도로 시간 누적한 결과를 읽는다. 지오메트리가 있는 픽셀은 적분 거리가 픽셀마다 달라 직접 적분한다.
     if (hasGeometry == false && _cloudTemporalEnabled != 0u)
     {
-        const float3 skyTransmittance = getTexture(_cloudSkyTransmittanceIndex).SampleLevel(bilinearRepeatSampler, input.uv, 0.0f).rgb;
-        const float3 skyRadiance = getTexture(_cloudSkyRadianceIndex).SampleLevel(bilinearRepeatSampler, input.uv, 0.0f).rgb;
+        const float2 skyUV = clampCloudSkyUV(input.uv);
+        const float3 skyTransmittance = getTexture(_cloudSkyTransmittanceIndex).SampleLevel(bilinearRepeatSampler, skyUV, 0.0f).rgb;
+        const float3 skyRadiance = getTexture(_cloudSkyRadianceIndex).SampleLevel(bilinearRepeatSampler, skyUV, 0.0f).rgb;
         return float4(backgroundRadiance * skyTransmittance + skyRadiance, 1.0f);
     }
 
