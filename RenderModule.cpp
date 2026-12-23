@@ -1981,9 +1981,12 @@ namespace DK
 				ImGui::RenderPlatformWindowsDefault();
 			}
 #endif
-			UINT syncInterval = 0; //gVSync ? 1 : 0;
-			UINT presentFlags = 0; // CheckTearingSupport() && !gVSync ? DXGI_PRESENT_ALLOW_TEARING : 0;
-			HRESULT hr = _swapChain->Present(syncInterval, presentFlags);
+			DXGI_SWAP_CHAIN_DESC1 swapChainDesc{};
+			const HRESULT descResult = _swapChain->GetDesc1(&swapChainDesc);
+			DK_ASSERT_LOG(SUCCEEDED(descResult), "SwapChain GetDesc1 실패!");
+			const UINT syncInterval = 0;
+			const UINT presentFlags = (swapChainDesc.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) ? DXGI_PRESENT_ALLOW_TEARING : 0;
+			const HRESULT hr = _swapChain->Present(syncInterval, presentFlags);
 			DK_ASSERT_LOG(SUCCEEDED(hr), "Present 실패!");
 			kCurrentBackBufferIndex = _swapChain->GetCurrentBackBufferIndex();
 		}
