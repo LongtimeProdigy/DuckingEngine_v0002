@@ -571,7 +571,7 @@ struct GpuAssertRecord
     static_assert(offsetof(OceanParams, _normalUAV) == 52);
     static_assert(sizeof(TerrainSectionConstants) == 16);
     static_assert(offsetof(TerrainSectionConstants, _terrainSectionResident) == 8);
-    static_assert(sizeof(TerrainStreamingConstants) == 288);
+    static_assert(sizeof(TerrainStreamingConstants) == 144 + TERRAIN_SECTION_SLOT_COUNT * sizeof(TerrainSectionConstants));
     static_assert(offsetof(TerrainStreamingConstants, _terrainPageTableWidth) == 76);
     static_assert(offsetof(TerrainStreamingConstants, _terrainMinimumSampleX) == 128);
     static_assert(offsetof(TerrainStreamingConstants, _terrainMinimumSampleZ) == 132);
