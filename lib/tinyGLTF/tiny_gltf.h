@@ -3241,10 +3241,10 @@ static bool ParseNumberProperty(double *ret, std::string *err, const json &o,
     return false;
   }
 
-  double doubleValue;
-  bool isDouble = GetDouble(GetValue(it), doubleValue);
+  double numberValue;
+  bool isNumber = GetNumber(GetValue(it), numberValue);
 
-  if (!isDouble) {
+  if (!isNumber) {
     if (required) {
       if (err) {
         (*err) += "'" + property + "' property is not a number type.\n";
@@ -3254,7 +3254,7 @@ static bool ParseNumberProperty(double *ret, std::string *err, const json &o,
   }
 
   if (ret) {
-    (*ret) = doubleValue;
+    (*ret) = numberValue;
   }
 
   return true;

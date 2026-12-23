@@ -18,15 +18,25 @@ cbuffer GBufferConstants : register(b2)
     uint _foliageTransmissionEnabled;
 };
 
+// 균일한 환경광이 거칠기·시선각에 따라 정반사로 돌아오는 비율(프레넬과 미세면 가림을 적분한 split-sum 근사)을 반환한다
+float3 environmentSpecularReflectance(float3 F0, float roughness, float NoV)
+{
+    // 아래 상수는 사전 적분한 환경 BRDF에 Karis의 해석적 근사식을 맞춘 계수라 고정값이다
+    const float4 fit = roughness * float4(-1.0f, -0.0275f, -0.572f, 0.022f) + float4(1.0f, 0.0425f, 1.04f, -0.04f);
+    const float grazing = min(fit.x * fit.x, exp2(-9.28f * NoV)) * fit.x + fit.y;
+    const float2 scaleBias = float2(-1.04f, 1.04f) * grazing + fit.zw;
+    return F0 * scaleBias.x + scaleBias.y;
+}
+
 // 태양 원반 이외의 하늘 환경광
 float3 atmosphereSkyAmbient(float3 N, float3 V, float3 baseColor, float metallic, float roughness, float ao, float foliageTransmission)
 {
     if (_skyLightingStrength <= 0.0f) 
         return 0.0f;
 
-    const float NoV = saturate(dot(N, V));
+    const float NoV = saturate(abs(dot(N, V)));    // 양면 잎의 뒷면은 법선이 카메라 반대쪽이라 부호를 버려야 스침각으로 취급되지 않는다
     const float3 F0 = lerp(float3(0.04f, 0.04f, 0.04f), baseColor, metallic);
-    const float3 F = F0 + (max(1.0f - roughness, F0) - F0) * pow(1.0f - NoV, 5.0f);
+    const float3 specularReflectance = environmentSpecularReflectance(F0, roughness, NoV);
     float3 irradiance = sampleSkyBand(_skyFilteredIndex, N, SKY_DIFFUSE_BAND);
     if (foliageTransmission > 0.0f)
         irradiance = lerp(irradiance, sampleSkyBand(_skyFilteredIndex, -N, SKY_DIFFUSE_BAND), foliageTransmission);
@@ -34,7 +44,7 @@ float3 atmosphereSkyAmbient(float3 N, float3 V, float3 baseColor, float metallic
     const uint band0 = uint(level), band1 = min(band0 + 1u, SKY_SPECULAR_BAND_COUNT - 1u);
     const float3 R = reflect(-V, N);
     const float3 reflection = lerp(sampleSkyBand(_skyFilteredIndex, R, band0), sampleSkyBand(_skyFilteredIndex, R, band1), frac(level));    // 정반사 환경광
-    return ((1.0f - F) * (1.0f - metallic) * baseColor * irradiance / PI + F * reflection) * saturate(ao) * _skyLightingStrength;
+    return ((1.0f - specularReflectance) * (1.0f - metallic) * baseColor * irradiance / PI + specularReflectance * reflection) * saturate(ao) * _skyLightingStrength;
 }
 
 float4 PSMain(VS_OUTPUT input) : SV_Target
