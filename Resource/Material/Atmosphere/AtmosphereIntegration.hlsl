@@ -14,6 +14,8 @@ struct AtmosphereSegment
 {
     float3 transmittance;
     float3 inScattering;
+    // 구름 그림자를 곱하지 않은 산란광. 맑은 대기 구간의 분할 판정에만 쓴다.
+    float3 unshadowedInScattering;
 };
 
 struct AtmosphereRay
@@ -31,6 +33,7 @@ AtmosphereSegment atmosphereIdentity()
     AtmosphereSegment result;
     result.transmittance = float3(1, 1, 1);
     result.inScattering = float3(0, 0, 0);
+    result.unshadowedInScattering = float3(0, 0, 0);
     return result;
 }
 
@@ -39,6 +42,7 @@ AtmosphereSegment composeAtmosphereIntervals(AtmosphereSegment nearPart, Atmosph
     AtmosphereSegment result;
     result.transmittance = nearPart.transmittance * farPart.transmittance;
     result.inScattering = nearPart.inScattering + nearPart.transmittance * farPart.inScattering;    // 멀리있던 inScattering은 앞(near)의 transmittance에 영향을 받기떄문에 곱해야함
+    result.unshadowedInScattering = nearPart.unshadowedInScattering + nearPart.transmittance * farPart.unshadowedInScattering;
     return result;
 }
 
@@ -106,6 +110,7 @@ AtmosphereSegment evaluateAtmosphereInterval(const AtmosphereRay ray, float2 int
     // 지표에서 한 번 반사된 빛이 모든 방향에서 균일하게 들어온다고 근사한다.
     const float3 surfaceIncident = atmosphereSurfaceBounce(samplePoint);
     result.inScattering += meanTransmittance * surfaceIncident * (betaR * segmentDensity.x + betaM * segmentDensity.y + cloudScatteringDepth) / (4.0f * PI);
+    result.unshadowedInScattering = result.inScattering + atmosphereTransmittancedRGB * (1.0f - cloudSunTransmittance);
     return result;
 }
 
@@ -176,7 +181,8 @@ AtmosphereSegment calculateAtmosphere(AtmosphereRay ray, float2 interval)
 
             const float fraction = (end - start) / rayLength;
             const bool transmittanceError = any(abs(fine.transmittance - coarse.transmittance) > 1e-5f * fraction + _integrationRelativeTolerance * abs(fine.transmittance));
-            const bool radianceError = any(abs(fine.inScattering - coarse.inScattering) > 1e-5f * max(_sunIrradiance, 1.0f) * fraction + _integrationRelativeTolerance * abs(fine.inScattering));
+            // 구름 그림자 경계는 불연속이라 나눠도 오차가 잘 줄지 않고 예산만 쓰므로, 판정에서는 그림자를 뺀 산란광을 비교한다.
+            const bool radianceError = any(abs(fine.unshadowedInScattering - coarse.unshadowedInScattering) > 1e-5f * max(_sunIrradiance, 1.0f) * fraction + _integrationRelativeTolerance * abs(fine.unshadowedInScattering));
             // 광학적으로 두꺼운 구간은 중점으로 구한 두 추정값이 모두 0에 가까워도 구간 시작점 근처의 산란광을 놓칠 수 있으므로 더 잘게 나눈다.
             const bool opticallyThick = any(coarse.transmittance < 0.60653066f); // 0.60653066f == exp(-0.5)
             const bool needsSplit = geometrySplit >= 0.0f || transmittanceError || radianceError || opticallyThick;

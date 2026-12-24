@@ -5,6 +5,34 @@ cbuffer CloudShadowOutputConstants : register(b2)
     uint _cloudShadowUav;
 };
 
+// 간격이 성기면 해가 천천히 질 때 샘플이 구름 경계를 건너뛰며 밝기가 튀므로, 경로가 가장 긴 낮은 태양에서도 충분히 촘촘하도록 고정한다.
+static const uint cloudShadowStepCount = 256u;
+
+// 광선이 구름층을 통과하는 전체 구간의 광학 깊이 τ = β·∫ρ ds를 반환한다.
+float cloudShadowOpticalDepth(float3 positionRelative, float3 direction)
+{
+    const float4 intervals = cloudRayIntervals(positionRelative, direction, FLOAT_MAX);
+    float columnDensity = 0.0f;
+    [unroll]
+    for (uint intervalIndex = 0; intervalIndex < 2; ++intervalIndex)
+    {
+        const float start = intervals[intervalIndex * 2];
+        const float lengthMetres = intervals[intervalIndex * 2 + 1] - start;
+        if (lengthMetres <= 0.0f)
+            continue;
+
+        // 맵의 한 텍셀은 구름층 밖에서 전체 구간을 보므로, 시작점에 샘플을 몰지 않고 균등하게 나눈다.
+        const float stepLength = lengthMetres / cloudShadowStepCount;
+        [loop]
+        for (uint step = 0; step < cloudShadowStepCount; ++step)
+        {
+            const float3 p = positionRelative + direction * (start + (step + 0.5f) * stepLength);
+            columnDensity += cloudDensity(p, atmosphereHeight(p)) * stepLength;
+        }
+    }
+    return _cloudExtinction * columnDensity;
+}
+
 [numthreads(8, 8, 1)]
 void CSMain(uint3 id : SV_DispatchThreadID)
 {
@@ -22,7 +50,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     const float3 closestPoint = float3(texelPostionOnPlane.x, 0.0f, 0.0f) + shadowUp * texelPostionOnPlane.y + sunDirection * dot(_planetCentre, sunDirection);
 
     // 행성 중심에 가장 가까운 점을 기준으로 광선 양쪽의 구름 투과율을 각각 저장한다.
-    const float backDepth = cloudSunOpticalDepth(closestPoint, -sunDirection, FLOAT_MAX, cloudSunStepCount);
-    const float frontDepth = cloudSunOpticalDepth(closestPoint, sunDirection, FLOAT_MAX, cloudSunStepCount);
+    const float backDepth = cloudShadowOpticalDepth(closestPoint, -sunDirection);
+    const float frontDepth = cloudShadowOpticalDepth(closestPoint, sunDirection);
     getTextureRW(_cloudShadowUav)[id.xy] = float4(exp(-float2(backDepth, frontDepth)), 0.0f, 0.0f);
 }
