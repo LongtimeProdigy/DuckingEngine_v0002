@@ -16,6 +16,8 @@ struct AtmosphereSegment
     float3 inScattering;
     // 구름 그림자를 곱하지 않은 산란광. 맑은 대기 구간의 분할 판정에만 쓴다.
     float3 unshadowedInScattering;
+    // 구간 안 구름의 광학 깊이. 시간 누적 재투영에 쓰는 구름 대표 거리의 가중치를 구한다.
+    float cloudOpticalDepth;
 };
 
 struct AtmosphereRay
@@ -34,6 +36,7 @@ AtmosphereSegment atmosphereIdentity()
     result.transmittance = float3(1, 1, 1);
     result.inScattering = float3(0, 0, 0);
     result.unshadowedInScattering = float3(0, 0, 0);
+    result.cloudOpticalDepth = 0.0f;
     return result;
 }
 
@@ -43,6 +46,7 @@ AtmosphereSegment composeAtmosphereIntervals(AtmosphereSegment nearPart, Atmosph
     result.transmittance = nearPart.transmittance * farPart.transmittance;
     result.inScattering = nearPart.inScattering + nearPart.transmittance * farPart.inScattering;    // 멀리있던 inScattering은 앞(near)의 transmittance에 영향을 받기떄문에 곱해야함
     result.unshadowedInScattering = nearPart.unshadowedInScattering + nearPart.transmittance * farPart.unshadowedInScattering;
+    result.cloudOpticalDepth = nearPart.cloudOpticalDepth + farPart.cloudOpticalDepth;
     return result;
 }
 
@@ -64,6 +68,7 @@ AtmosphereSegment evaluateAtmosphereInterval(const AtmosphereRay ray, float2 int
 
     // 현재 높이의 시선 방향 투과율
     result.transmittance = exp(-opticalDepth);
+    result.cloudOpticalDepth = cloudDepth;
 
     const float sunLength = rayPlanetSphere(_atmosphereRadius, samplePoint, ray._sunDirection).y;
     if (sunLength <= 0.0f) 
@@ -212,7 +217,8 @@ float interleavedGradientNoise(float2 pixelPosition)
     return frac(52.9829189f * frac(dot(pixelPosition, float2(0.06711056f, 0.00583715f))));
 }
 // 시선이 구름층을 통과하는 구간 하나를 가변 간격으로 나눠, 가까운 쪽부터 대기와 구름의 산란광과 투과율을 누적한다. stepJitter(0~1)는 스텝 경계를 자기 스텝 길이만큼 흔드는 값이며 0.5면 흔들지 않는다.
-AtmosphereSegment calculateCloudInterval(const AtmosphereRay ray, float2 interval, float stepJitter)
+// cloudDistanceSum과 layerDistanceSum은 (Σw·거리, Σw)이며 w는 각각 구름 불투명도와 전체 투과율 감소량이다. nearTransmittance는 이 구간 앞까지의 투과율이다.
+AtmosphereSegment calculateCloudInterval(const AtmosphereRay ray, float2 interval, float stepJitter, float3 nearTransmittance, inout float2 cloudDistanceSum, inout float2 layerDistanceSum)
 {
     static const uint maxStepCount = 96u;
     // 앞쪽 구간의 세부 형태가 뭉개지지 않도록 전체 스텝의 절반을 배정한다.
@@ -259,7 +265,13 @@ AtmosphereSegment calculateCloudInterval(const AtmosphereRay ray, float2 interva
         const float2 stepInterval = float2(stepStartDistance, stepEndDistance);
 
         const AtmosphereSegment step = evaluateAtmosphereInterval(ray, stepInterval, true);
+        const float3 transmittanceBeforeStep = result.transmittance;
         result = composeAtmosphereIntervals(result, step);
+        const float stepMidDistance = 0.5f * (stepInterval.x + stepInterval.y);
+        const float cloudWeight = dot(nearTransmittance * transmittanceBeforeStep, 1.0f / 3.0f) * (1.0f - exp(-step.cloudOpticalDepth));
+        const float layerWeight = dot(nearTransmittance * (transmittanceBeforeStep - result.transmittance), 1.0f / 3.0f);
+        cloudDistanceSum += float2(stepMidDistance, 1.0f) * cloudWeight;
+        layerDistanceSum += float2(stepMidDistance, 1.0f) * layerWeight;
         if (all(result.transmittance < 1e-6f))
             break;
 
@@ -269,8 +281,23 @@ AtmosphereSegment calculateCloudInterval(const AtmosphereRay ray, float2 interva
     return result;
 }
 
-AtmosphereSegment calculateAtmosphereWithClouds(const AtmosphereRay ray, float rayLength, float cloudStepJitter)
+// 구름이 있는 시선은 구름 불투명도 가중 거리, 구름층의 맑은 곳만 지난 시선은 층 안 투과율 감소량 가중 거리, 층을 지나지 않은 시선은 rayLength를 반환한다.
+float cloudRepresentativeDistance(float2 cloudDistanceSum, float2 layerDistanceSum, float rayLength)
 {
+    if (cloudDistanceSum.y > 0.0f)
+        return cloudDistanceSum.x / cloudDistanceSum.y;
+    if (layerDistanceSum.y > 0.0f)
+        return layerDistanceSum.x / layerDistanceSum.y;
+    return rayLength;
+}
+
+// 시선의 대기와 구름을 적분한 결과를 반환한다. cloudDistance는 시선 시작점에서 구름층의 대표 지점까지의 거리이며, 구름층을 지나지 않으면 rayLength다.
+AtmosphereSegment calculateAtmosphereWithClouds(const AtmosphereRay ray, float rayLength, float cloudStepJitter, out float cloudDistance)
+{
+    cloudDistance = rayLength;
+    float2 cloudDistanceSum = 0.0f;
+    float2 layerDistanceSum = 0.0f;
+
     float4 cloudIntervals = 0.0f;
     if (_cloudEnabled != 0u && _cloudCoverage > 0.0f && rayLength > 0.0f)
     {
@@ -293,8 +320,9 @@ AtmosphereSegment calculateAtmosphereWithClouds(const AtmosphereRay ray, float r
             return result;
 
         // 가까운 구름층
-        const AtmosphereSegment nearCloud = calculateCloudInterval(ray, nearCloudInterval, cloudStepJitter);
+        const AtmosphereSegment nearCloud = calculateCloudInterval(ray, nearCloudInterval, cloudStepJitter, result.transmittance, cloudDistanceSum, layerDistanceSum);
         result = composeAtmosphereIntervals(result, nearCloud);
+        cloudDistance = cloudRepresentativeDistance(cloudDistanceSum, layerDistanceSum, rayLength);
         if (all(result.transmittance < 1e-6f))
             return result;
 
@@ -311,8 +339,9 @@ AtmosphereSegment calculateAtmosphereWithClouds(const AtmosphereRay ray, float r
             return result;
 
         // 가까운 구름층 or 먼 구름층
-        const AtmosphereSegment farCloud = calculateCloudInterval(ray, farCloudInterval, cloudStepJitter);
+        const AtmosphereSegment farCloud = calculateCloudInterval(ray, farCloudInterval, cloudStepJitter, result.transmittance, cloudDistanceSum, layerDistanceSum);
         result = composeAtmosphereIntervals(result, farCloud);
+        cloudDistance = cloudRepresentativeDistance(cloudDistanceSum, layerDistanceSum, rayLength);
         if (all(result.transmittance < 1e-6f))
             return result;
 
@@ -333,6 +362,13 @@ float3 atmosphereViewRayDirection(float2 uv)
     const float2 nearPlaneUV = float2(uv.x, 1 - uv.y) * 2 - 1;
     const float3 rayDirToNearPlane = getViewForwardDirection() * _nearDistance +  getViewRightDirection() * nearPlaneHalfWidthWS * nearPlaneUV.x +  getViewUpDirection() * nearPlaneHalfHeightWS * nearPlaneUV.y;
     return normalize(rayDirToNearPlane);
+}
+
+// 구름 하늘 텍스처를 읽을 uv를 텍셀 중심 범위로 제한해 반환한다. repeat sampler가 화면 반대편 텍셀을 섞지 않게 한다.
+float2 clampCloudSkyUV(float2 uv)
+{
+    const float2 halfTexelUV = 0.5f / float2(_cloudSkyResolution);
+    return clamp(uv, halfTexelUV, 1.0f - halfTexelUV);
 }
 
 #endif

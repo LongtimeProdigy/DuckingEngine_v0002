@@ -59,7 +59,7 @@ namespace DK
 		void updateCloudNoise(RenderModule& renderModule);
 		void updateCloudShadows(RenderModule& renderModule);
 		bool createCloudSkyTextures(RenderModule& renderModule, uint32 width, uint32 height);
-		void updateCloudSky(RenderModule& renderModule);
+		void updateCloudSky(RenderModule& renderModule, const ITextureRef& sceneDepth);
 		void updateAtmosphereTransmittanceLut();
         void updateAtmosphereSkyLighting();
         void updateAtmosphereMultipleScattering();

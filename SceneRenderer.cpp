@@ -2202,7 +2202,7 @@ namespace DK
 		return true;
 	}
 
-	void SceneRenderer::updateCloudSky(RenderModule& renderModule)
+	void SceneRenderer::updateCloudSky(RenderModule& renderModule, const ITextureRef& sceneDepth)
 	{
 		if (_cloudConstantBufferData._cloudTemporalEnabled == 0u)
 		{
@@ -2219,6 +2219,7 @@ namespace DK
 		{
 			renderModule.resourceBarrierTransition(_cloudSkyRadiance[writeIndex], D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 			renderModule.resourceBarrierTransition(_cloudSkyTransmittance[writeIndex], D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+			renderModule.resourceBarrierTransition(sceneDepth->getTextureBuffer(), readState);
 			setConstantBuffer("SceneConstantBuffer", _sceneConstantBuffer);
 			setConstantBuffer("AtmosphereConstantBuffer", _atmosphereConstantBuffer);
 			setConstantBuffer("ShadowCascadeConstantBuffer", _shadowCascadeConstantBuffer);
@@ -2227,6 +2228,7 @@ namespace DK
 			setRootConstantParameter("_cloudSkyHistoryTransmittanceIndex", _cloudSkyTransmittance[historyIndex]->getSRV());
 			setRootConstantParameter("_cloudSkyRadianceUav", _cloudSkyRadiance[writeIndex]->getUAV());
 			setRootConstantParameter("_cloudSkyTransmittanceUav", _cloudSkyTransmittance[writeIndex]->getUAV());
+			setRootConstantParameter("_sceneDepthIndex", sceneDepth->getSRV());
 			renderModule.dispatch(_cloudConstantBufferData._cloudSkyResolution[0], _cloudConstantBufferData._cloudSkyResolution[1], 1u);
 			renderModule.resourceBarrierTransition(_cloudSkyRadiance[writeIndex], readState);
 			renderModule.resourceBarrierTransition(_cloudSkyTransmittance[writeIndex], readState);
@@ -2522,7 +2524,6 @@ namespace DK
         updateAtmosphereMultipleScattering();
         updateSurfaceTransport();
         updateAtmosphereSkyLighting();
-        updateCloudSky(renderModule);
 
         //RaytracingRenderer& raytracingRenderer = DuckingEngine::getInstance().GetRaytracingRendererWritable();
         //const bool raytraced = raytracingRenderer.updateRaytracingRenderer(renderModule);
@@ -2685,6 +2686,9 @@ namespace DK
 			endPipeline();
 		}
 		endRenderPass();
+
+		// 지형에 가려진 텍셀을 건너뛰도록 씬 깊이가 완성된 뒤에 구름 하늘을 적분한다.
+		updateCloudSky(renderModule, gbuffer._depth._texture);
 
         startRenderPass(renderModule, *_atmospherePass);
 		{
