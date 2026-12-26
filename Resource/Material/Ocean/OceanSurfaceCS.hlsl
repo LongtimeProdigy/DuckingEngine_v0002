@@ -54,13 +54,6 @@ void CSFinalizeHeight(uint3 id : SV_DispatchThreadID)
 [numthreads(8, 8, 1)]
 void CSComputeNormal(uint3 id : SV_DispatchThreadID)
 {
-    /*
-    *   0.1~0.5 부드러운 바다
-    *   0.8~1.5 적당한 바다
-    *   2.0~5.0 거친 바다
-    */
-    static float _NormalStrength = 0.25;
-
     uint2 uv = id.xy;
 
     Texture2D<float4> HeightTexture = getTexture(_sourceSRV);
@@ -74,7 +67,7 @@ void CSComputeNormal(uint3 id : SV_DispatchThreadID)
     float3 normal;
     normal.x = hL - hR;
     normal.z = hD - hU;
-    normal.y = 2.0f / _NormalStrength; // 이 값이 작을수록 파도가 거칠게 표현됨
+    normal.y = 2.0f * (float(DK_OCEAN_TILE_LENGTH_METERS) / float(DK_OCEAN_FFT_SIZE));
 
     normal = normalize(normal);
 
