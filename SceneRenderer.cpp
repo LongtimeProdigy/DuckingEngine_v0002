@@ -2029,6 +2029,7 @@ namespace DK
 					setShaderResourceView("_staticMeshInstances", batch._staticMeshInstances);
 					setRootConstantParameter("_minimumViewDistance", batch._minimumViewDistance);
 					setRootConstantParameter("_maximumViewDistance", batch._maximumViewDistance);
+					setRootConstantParameter("_windBendMeters", batch._windBendMeters);
 					for (const StaticMeshModel::SubMeshType& subMesh : batch._model->get_subMeshArr())
 					{
 						const Material* material = subMesh._material.get();

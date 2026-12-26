@@ -129,6 +129,12 @@ namespace DK
 				DK_ASSERT_LOG(false, "Static mesh MediumDetailPath requires 0 < MediumDetailViewDistance < MaximumViewDistance: %s", fullPath.c_str());
 				return false;
 			}
+			float windBendMeters = 0.0f;
+			if (model->Attribute("WindBendMeters") != nullptr && (model->QueryFloatAttribute("WindBendMeters", &windBendMeters) != TIXML_SUCCESS || std::isfinite(windBendMeters) == false || windBendMeters < 0.0f))
+			{
+				DK_ASSERT_LOG(false, "Static mesh WindBendMeters must be finite and non-negative: %s", fullPath.c_str());
+				return false;
+			}
 			DKVector<Transform> transforms;
 			for (const TiXmlElement* instance = model->FirstChildElement("Instance"); instance != nullptr; instance = instance->NextSiblingElement("Instance"))
 			{
@@ -155,13 +161,13 @@ namespace DK
 			}
 			const ScopeString<DK_MAX_PATH> modelFullPath = GlobalPath::makeResourceFullPath(modelPath);
 			DKVector<StaticMeshModelRef> models;
-			if (loadStaticMeshModels(modelFullPath.c_str(), models) == false || createStaticMeshInstances(models, transforms, kStaticMeshChunkMeters, 0.0f, mediumDetailViewDistance) == false)
+			if (loadStaticMeshModels(modelFullPath.c_str(), models) == false || createStaticMeshInstances(models, transforms, kStaticMeshChunkMeters, 0.0f, mediumDetailViewDistance, windBendMeters) == false)
 				return false;
 			if (mediumDetailPath != nullptr)
 			{
 				const ScopeString<DK_MAX_PATH> mediumDetailFullPath = GlobalPath::makeResourceFullPath(mediumDetailPath);
 				DKVector<StaticMeshModelRef> mediumDetailModels;
-				if (loadStaticMeshModels(mediumDetailFullPath.c_str(), mediumDetailModels) == false || createStaticMeshInstances(mediumDetailModels, transforms, kStaticMeshChunkMeters, mediumDetailViewDistance, maximumViewDistance) == false)
+				if (loadStaticMeshModels(mediumDetailFullPath.c_str(), mediumDetailModels) == false || createStaticMeshInstances(mediumDetailModels, transforms, kStaticMeshChunkMeters, mediumDetailViewDistance, maximumViewDistance, windBendMeters) == false)
 					return false;
 			}
 			if (lowDetailPath == nullptr)
@@ -169,7 +175,7 @@ namespace DK
 
 			const ScopeString<DK_MAX_PATH> lowDetailFullPath = GlobalPath::makeResourceFullPath(lowDetailPath);
 			DKVector<StaticMeshModelRef> lowDetailModels;
-			if (loadStaticMeshModels(lowDetailFullPath.c_str(), lowDetailModels) == false || createStaticMeshInstances(lowDetailModels, transforms, kLowDetailStaticMeshChunkMeters, maximumViewDistance, FLT_MAX) == false)
+			if (loadStaticMeshModels(lowDetailFullPath.c_str(), lowDetailModels) == false || createStaticMeshInstances(lowDetailModels, transforms, kLowDetailStaticMeshChunkMeters, maximumViewDistance, FLT_MAX, windBendMeters) == false)
 				return false;
 		}
 		return true;
@@ -949,7 +955,7 @@ namespace DK
 		return models.empty() == false;
 	}
 
-	bool SceneObjectManager::createStaticMeshInstances(const DKVector<StaticMeshModelRef>& models, const DKVector<Transform>& transforms, const float chunkMeters, const float minimumViewDistance, const float maximumViewDistance)
+	bool SceneObjectManager::createStaticMeshInstances(const DKVector<StaticMeshModelRef>& models, const DKVector<Transform>& transforms, const float chunkMeters, const float minimumViewDistance, const float maximumViewDistance, const float windBendMeters)
 	{
 		DKHashMap<uint64, DKVector<StaticMeshInstance>> chunkInstances;
 		for (const Transform& transform : transforms)
@@ -982,6 +988,7 @@ namespace DK
 			batch._model = model;
 			batch._minimumViewDistance = minimumViewDistance;
 			batch._maximumViewDistance = maximumViewDistance;
+			batch._windBendMeters = windBendMeters;
 			DKVector<StaticMeshInstance> instances;
 			instances.reserve(transforms.size());
 			for (const DKHashMap<uint64, DKVector<StaticMeshInstance>>::value_type& entry : chunkInstances)

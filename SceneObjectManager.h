@@ -42,6 +42,8 @@ namespace DK
 		// 주 카메라에서 [_minimumViewDistance, _maximumViewDistance) 거리에 있는 인스턴스만 그린다.
 		float _minimumViewDistance = 0.0f;
 		float _maximumViewDistance = FLT_MAX;
+		// 평균 바람에서 뿌리로부터 10 m 높이가 밀려나는 거리(m). 0이면 바람에 움직이지 않는다.
+		float _windBendMeters = 0.0f;
 	};
 
 	class SceneObject;
@@ -72,7 +74,7 @@ namespace DK
 		}
 	private:
 		bool loadStaticMeshModels(const char* path, DKVector<StaticMeshModelRef>& models);
-		bool createStaticMeshInstances(const DKVector<StaticMeshModelRef>& models, const DKVector<Transform>& transforms, float chunkMeters, float minimumViewDistance, float maximumViewDistance);
+		bool createStaticMeshInstances(const DKVector<StaticMeshModelRef>& models, const DKVector<Transform>& transforms, float chunkMeters, float minimumViewDistance, float maximumViewDistance, float windBendMeters);
 		SceneObject* publish(SceneObject&& object, DKVector<SceneObject>& objects);
 		const AppearanceDataRef loadCharacter_LoadAppearanceFile(const char* appearancePath);
 

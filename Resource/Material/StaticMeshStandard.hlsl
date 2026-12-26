@@ -37,6 +37,7 @@ cbuffer StaticMeshInstanceConstants : register(b3)
     float _lodViewPositionZ;
     float _minimumViewDistance;
     float _maximumViewDistance;
+    float _windBendMeters;
 }
 
 cbuffer StaticMeshStandard : register(b2)
@@ -54,7 +55,30 @@ cbuffer StaticMeshStandard : register(b2)
     float _foliageTransmission;
 }
 
-VS_OUTPUT TransformStaticMeshVertex(StaticMeshVertex input, float4x4 worldMatrix)
+// 바람에 밀려난 정점의 월드 변위(m)를 반환한다. 줄기와 잎이 함께 휘도록 뿌리에서의 높이만으로 휨을 정하고, 빛을 투과하는 잎에만 잔떨림을 더한다.
+float3 evaluateWindOffset(float3 worldOffset, float3 rootWorldPosition)
+{
+    // 바람 방향은 풀(GrassPatch.hlsl)과 같은 고정값이라 숲 전체가 한쪽으로 움직인다.
+    const float2 windDirection = float2(0.84f, 0.5426f);
+    const float height = max(worldOffset.y, 0.0f);
+    const float phase = dot(rootWorldPosition.xz, windDirection) * 0.09f + frac(dot(rootWorldPosition.xz, float2(0.137f, 0.319f))) * PI2;
+    const float gust = 0.55f + 0.45f * sin(0.31f * _time - 0.021f * dot(rootWorldPosition.xz, windDirection));
+    const float sway = 0.45f + 0.40f * sin(0.95f * _time - phase) + 0.15f * sin(2.15f * _time - 1.7f * phase);
+    const float relativeHeight = height * 0.1f;
+    const float bend = _windBendMeters * gust * sway * relativeHeight * sqrt(relativeHeight);
+    // 줄기에서 먼 가지일수록 위아래로 더 흔들린다.
+    const float branchReach = length(worldOffset.xz);
+    const float branchSway = 0.05f * _windBendMeters * gust * branchReach * sin(1.7f * _time - phase + 0.8f * worldOffset.x + 0.6f * worldOffset.z);
+    float3 offset = float3(windDirection.x * bend, branchSway - 0.5f * bend * bend / max(height, 1.0f), windDirection.y * bend);
+    if (_foliageTransmission > 0.0f)
+    {
+        const float3 flutterPhase = worldOffset.yzx * float3(5.1f, 4.3f, 6.7f) + phase;
+        offset += 0.07f * _windBendMeters * (0.4f + gust) * sin(float3(5.3f, 6.1f, 4.7f) * _time + flutterPhase);
+    }
+    return offset;
+}
+
+VS_OUTPUT TransformStaticMeshVertex(StaticMeshVertex input, float4x4 worldMatrix, float3 windOffset)
 {
     VS_OUTPUT output;
     output.position = float4(input._position, 1.0f);
@@ -63,6 +87,7 @@ VS_OUTPUT TransformStaticMeshVertex(StaticMeshVertex input, float4x4 worldMatrix
     output._worldOffset = mul(input._position, (float3x3)worldMatrix);
 
     output.position = mul(output.position, worldMatrix);
+    output.position.xyz += windOffset;
     output.position = mul(output.position, _cameraWorldMatrixInv);
     output._viewPosition = output.position.xyz;
     output.position = mul(output.position, _cameraProjectionMatrix);
@@ -74,7 +99,7 @@ VS_OUTPUT TransformStaticMeshVertex(StaticMeshVertex input, float4x4 worldMatrix
 
 VS_OUTPUT VSMain(StaticMeshVertex input)
 {
-    return TransformStaticMeshVertex(input, _worldMatrix);
+    return TransformStaticMeshVertex(input, _worldMatrix, 0.0f);
 }
 
 VS_OUTPUT VSMainInstanced(StaticMeshVertex input, uint instanceID : SV_InstanceID)
@@ -88,7 +113,8 @@ VS_OUTPUT VSMainInstanced(StaticMeshVertex input, uint instanceID : SV_InstanceI
         culled.position = float4(0.0f, 0.0f, -1.0f, 1.0f);
         return culled;
     }
-    return TransformStaticMeshVertex(input, worldMatrix);
+    const float3 windOffset = _windBendMeters > 0.0f ? evaluateWindOffset(mul(input._position, (float3x3)worldMatrix), worldMatrix._41_42_43) : 0.0f;
+    return TransformStaticMeshVertex(input, worldMatrix, windOffset);
 }
 
 float3 sampleWorldNormal(VS_OUTPUT input)
