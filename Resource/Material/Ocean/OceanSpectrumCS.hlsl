@@ -48,9 +48,9 @@ float Phillips(float2 k)
 
     ///////////////////////////////////////////////////////////// 단파장 억제 (High-frequency damping)
     /*  수치 해석적으로 아주 작은 k 값들은 화면에서 "지직거리는" 에러(Aliasing)처럼 보일 수 있습니다.
-    *   이를 방지하기 위해 l = L * 0.1이라는 임계치를 설정하여, 아주 미세한 물결들을 부드럽게 지워버리는 시각적 트릭입니다.
+    *   격자가 표현하지 못하는 파장만 줄이도록 감쇠 길이 l을 텍셀 간격의 절반으로 둡니다.
     */
-    const float l = _L * 0.1;
+    const float l = 0.5 * float(DK_OCEAN_TILE_LENGTH_METERS) / float(DK_OCEAN_FFT_SIZE);
     P *= exp(-k2 * l * l);
 
     return P;
