@@ -134,7 +134,9 @@ void CSUpdate(uint3 id : SV_DispatchThreadID)
     const float2 h_t = ComplexMul(h0, exp_iwt) + ComplexMul(h0_minus_k_conj, exp_neg_iwt);
 
     RWTexture2D<float4> Ht = getTextureRW(_htUAV);
-    Ht[id.xy] = float4(h_t, 0, 0);
+    // FFTButterflyCS는 radix-2 DIT라서 입력이 비트 반전 순서로 놓여야 결과가 정상 순서로 나온다.
+    const uint2 bitReversedTexel = reversebits(id.xy) >> (32u - firstbithigh(DK_OCEAN_FFT_SIZE));
+    Ht[bitReversedTexel] = float4(h_t, 0, 0);
 }
 
 #endif
