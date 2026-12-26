@@ -45,7 +45,8 @@ namespace DK
 		{
 			Mesh _mesh;
 
-			float _heightScale = 750.f;
+			// 스펙트럼이 주는 높이(m)에 곱하는 배율. 이전 정규화(750 / N²)와 같은 파도 크기가 되도록 750 / (N² · dk)로 정한 값이다(N = 512, dk = 2π / 타일 길이 512m).
+			float _heightScale = 0.2331f;
 
 			IBufferRef _initialSpectrumConstantBuffer;
 			ITextureRef _h0[kFrameCount];
