@@ -28,6 +28,14 @@ float3 environmentSpecularReflectance(float3 F0, float roughness, float NoV)
     return F0 * scaleBias.x + scaleBias.y;
 }
 
+// 잎을 뚫고 나온 빛의 색을 반환한다. 잎 속 색소가 푸른빛을 거의 흡수해 표면 반사색보다 진한 황록색이 된다.
+float3 leafTransmittedColor(float3 baseColor)
+{
+    const float peak = max(max(baseColor.r, baseColor.g), max(baseColor.b, 1e-4f));
+    // 지수는 활엽수 잎의 투과 스펙트럼처럼 붉은빛은 조금 늘고 푸른빛은 크게 주는 비율에 맞춘 고정값이다.
+    return peak * pow(baseColor / peak, float3(0.9f, 1.0f, 2.2f));
+}
+
 // 태양 원반 이외의 하늘 환경광
 float3 atmosphereSkyAmbient(float3 N, float3 V, float3 baseColor, float metallic, float roughness, float ao, float foliageTransmission)
 {
@@ -37,14 +45,14 @@ float3 atmosphereSkyAmbient(float3 N, float3 V, float3 baseColor, float metallic
     const float NoV = saturate(abs(dot(N, V)));    // 양면 잎의 뒷면은 법선이 카메라 반대쪽이라 부호를 버려야 스침각으로 취급되지 않는다
     const float3 F0 = lerp(float3(0.04f, 0.04f, 0.04f), baseColor, metallic);
     const float3 specularReflectance = environmentSpecularReflectance(F0, roughness, NoV);
-    float3 irradiance = sampleSkyBand(_skyFilteredIndex, N, SKY_DIFFUSE_BAND);
+    float3 diffuse = baseColor * sampleSkyBand(_skyFilteredIndex, N, SKY_DIFFUSE_BAND);
     if (foliageTransmission > 0.0f)
-        irradiance = lerp(irradiance, sampleSkyBand(_skyFilteredIndex, -N, SKY_DIFFUSE_BAND), foliageTransmission);
+        diffuse = lerp(diffuse, leafTransmittedColor(baseColor) * sampleSkyBand(_skyFilteredIndex, -N, SKY_DIFFUSE_BAND), foliageTransmission);
     const float level = saturate(roughness) * float(SKY_SPECULAR_BAND_COUNT - 1u);
     const uint band0 = uint(level), band1 = min(band0 + 1u, SKY_SPECULAR_BAND_COUNT - 1u);
     const float3 R = reflect(-V, N);
     const float3 reflection = lerp(sampleSkyBand(_skyFilteredIndex, R, band0), sampleSkyBand(_skyFilteredIndex, R, band1), frac(level));    // 정반사 환경광
-    return ((1.0f - specularReflectance) * (1.0f - metallic) * baseColor * irradiance / PI + specularReflectance * reflection) * saturate(ao) * _skyLightingStrength;
+    return ((1.0f - specularReflectance) * (1.0f - metallic) * diffuse / PI + specularReflectance * reflection) * saturate(ao) * _skyLightingStrength;
 }
 
 float4 PSMain(VS_OUTPUT input) : SV_Target
@@ -81,7 +89,9 @@ float4 PSMain(VS_OUTPUT input) : SV_Target
     const float k = (roughness + 1) * (roughness + 1) / 8;
     const float G = NoV / (NoV * (1 - k) + k) * NoL / (NoL * (1 - k) + k);  // 미세면들이 서로 가리는 정도
     const float3 F0 = lerp(float3(0.04f, 0.04f, 0.04f), base.rgb, metallic);    // 비금속에서는 정면 반사율을 약 4%로 설정, 금속에서는 baseColor를 반사색으로 사용
-    const float3 F = F0 + (1 - F0) * pow(1 - VoH, 5);           // 미세면에서 반사되는 비율, 비스듬한 각도에서는 반사율이 커짐 (프레넬)
+    // 잎 카드는 제각각 기운 잎의 묶음이라 스침각에서도 거울처럼 밝아지지 않는다. 굴절률 1.5인 면을 모든 방향에서 평균한 반사율 0.09를 상한으로 고정한다.
+    const float grazingReflectance = material.w > 0.0f ? 0.09f : 1.0f;
+    const float3 F = F0 + (grazingReflectance - F0) * pow(1 - VoH, 5);           // 미세면에서 반사되는 비율, 비스듬한 각도에서는 반사율이 커짐 (프레넬)
     const float3 specular = D * G * F / max(4 * NoV * NoL, 0.001f); // 입사광을 카메라 방향으로 얼마나 반사하는지 나타내는 BRDF 값 (빛의 양이 아님!)
     const float foliageTransmission = _foliageTransmissionEnabled != 0u ? material.w : 0.0f;
     const float3 ambient = atmosphereSkyAmbient(N, V, base.rgb, metallic, roughness, material.y, foliageTransmission);
@@ -91,7 +101,7 @@ float4 PSMain(VS_OUTPUT input) : SV_Target
 
     const float3 diffuse = (1 - metallic) * base.rgb / PI;
     const float3 reflected = ((1 - F) * diffuse * (1 - foliageTransmission) + specular) * NoL;
-    const float3 transmitted = (1 - F0) * diffuse * transmittedNoL;
+    const float3 transmitted = (1 - F0) * (1 - metallic) * leafTransmittedColor(base.rgb) / PI * transmittedNoL;
     const float3 sunTransmittance = getSunTransmittance(cameraRelativePosition, L);
     const float3 lightFacingNormal = signedNoL >= 0.0f ? N : -N;
     const float visibility = evaluateSurfaceSunVisibility(cameraRelativePosition, lightFacingNormal, true);
