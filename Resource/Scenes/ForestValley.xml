@@ -6,6 +6,7 @@
 	       MapOriginX="-4096" MapOriginZ="-4096" MapWidth="8192" MapDepth="8192" />
 	<StaticMeshPlacements Path="Scenes/ForestValleyTrees.xml" />
 	<StaticMeshPlacements Path="Scenes/ForestValleyWorldTrees.xml" />
+	<StaticMeshPlacements Path="Scenes/ForestValleyForestSection.xml" />
 	<StaticMeshPlacements Path="Scenes/ForestValleyGroundCover.xml" />
 	<StaticMeshPlacements Path="Scenes/ForestValleyPasture.xml" />
 	<StaticMeshPlacements Path="Scenes/ForestValleyMeadowPracticePlacements.xml" />

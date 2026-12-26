@@ -260,7 +260,7 @@ GBufferOutput EvaluateTerrainMaterial(float3 worldPosition, float3 terrainNormal
         // 가까이에서는 낙엽 바닥, 멀리서는 나무 사이로 보이는 수관 그늘의 색이다.
         const float litterLuminance = dot(litter._albedo, float3(0.2126f, 0.7152f, 0.0722f));
         TerrainMaterialSample forestFloor = litter;
-        forestFloor._albedo = lerp(litterLuminance.xxx, litter._albedo, 0.55f) * float3(0.46f, 0.36f, 0.30f);
+        forestFloor._albedo = lerp(litterLuminance.xxx, litter._albedo, 0.55f) * float3(0.38f, 0.31f, 0.25f);
         forestFloor._albedo = lerp(forestFloor._albedo, float3(0.034f, 0.046f, 0.019f) * lerp(0.75f, 1.3f, macro), 0.8f * groundColorDistance);
         material = BlendTerrainMaterials(material, forestFloor, woodlandBlend);
     }
