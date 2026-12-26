@@ -3,6 +3,7 @@
 
 #include "CommonMathConstant.hlsl"
 #include "CommonTexture.hlsl"
+#include "GridHash.hlsl"
 #include "Ocean/OceanCommon.hlsl"
 
 #define WindDependency (0.07)
@@ -65,9 +66,9 @@ void CSInitialize(uint3 id : SV_DispatchThreadID)
     const float2 k = oceanWaveVector(id.xy);
 
     const float P = Phillips(k); // P값은 어떤 주파수 k가 여러 요인(wind 등)에 의해 계산된 통계적으로 가질 수 있는 평균적인 에너지 밀도
-    const float2 seed = float2(id.xy);
-    const float2 hash = float2(dot(seed, float2(127.1, 311.7)), dot(seed, float2(269.5, 183.3)));
-    const float2 uniformRandom = max(float2(FLOAT_EPSILON, FLOAT_EPSILON), frac(sin(hash) * 43758.5453123));
+    // sin 해시는 인자가 커지면 GPU에서 규칙성이 생겨 동심원 무늬가 보이므로 정수 해시를 쓴다. 두 번째 좌표는 격자 밖으로 밀어 다른 텍셀의 난수와 겹치지 않게 한다.
+    const uint2 hash = uint2(HashGridCell(int2(id.xy)), HashGridCell(int2(id.xy) + int(DK_OCEAN_FFT_SIZE)));
+    const float2 uniformRandom = max(float2(FLOAT_EPSILON, FLOAT_EPSILON), float2(hash >> 8) / 16777216.0);
     // Box–Muller 변환으로 두 균등 난수를 파동의 초기 진폭에 사용할 정규 난수로 바꾼다.
     const float gaussianRadius = sqrt(-2.0 * log(uniformRandom.x));
     const float gaussianAngle = PI2 * uniformRandom.y;
