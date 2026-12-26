@@ -110,6 +110,7 @@ namespace DK
 		for (const TiXmlElement* model = root->FirstChildElement("Model"); model != nullptr; model = model->NextSiblingElement("Model"))
 		{
 			const char* modelPath = model->Attribute("Path");
+			const char* mediumDetailPath = model->Attribute("MediumDetailPath");
 			const char* lowDetailPath = model->Attribute("LowDetailPath");
 			// 이 거리부터는 LowDetailPath 모델로 바꿔 그리고, LowDetailPath가 없으면 그리지 않는다.
 			const bool hasMaximumViewDistance = model->Attribute("MaximumViewDistance") != nullptr;
@@ -120,20 +121,32 @@ namespace DK
 				DK_ASSERT_LOG(false, "Static mesh MaximumViewDistance must be finite and positive, and LowDetailPath requires it: %s", fullPath.c_str());
 				return false;
 			}
+			// 이 거리부터 maximumViewDistance까지는 MediumDetailPath 모델로 그린다.
+			float mediumDetailViewDistance = maximumViewDistance;
+			if (mediumDetailPath != nullptr &&
+				(hasMaximumViewDistance == false || model->QueryFloatAttribute("MediumDetailViewDistance", &mediumDetailViewDistance) != TIXML_SUCCESS || std::isfinite(mediumDetailViewDistance) == false || mediumDetailViewDistance <= 0.0f || mediumDetailViewDistance >= maximumViewDistance))
+			{
+				DK_ASSERT_LOG(false, "Static mesh MediumDetailPath requires 0 < MediumDetailViewDistance < MaximumViewDistance: %s", fullPath.c_str());
+				return false;
+			}
 			DKVector<Transform> transforms;
 			for (const TiXmlElement* instance = model->FirstChildElement("Instance"); instance != nullptr; instance = instance->NextSiblingElement("Instance"))
 			{
 				float3 position;
 				float yaw = 0.0f;
+				// 경사면에 눕히는 회전이며 yaw보다 먼저 적용된다. 똑바로 선 인스턴스는 생략한다.
+				float pitch = 0.0f;
+				float roll = 0.0f;
 				float scale = 1.0f;
 				if (instance->QueryFloatAttribute("X", &position.x) != TIXML_SUCCESS || instance->QueryFloatAttribute("Y", &position.y) != TIXML_SUCCESS || instance->QueryFloatAttribute("Z", &position.z) != TIXML_SUCCESS ||
 				    instance->QueryFloatAttribute("Yaw", &yaw) != TIXML_SUCCESS || instance->QueryFloatAttribute("Scale", &scale) != TIXML_SUCCESS ||
+				    (instance->Attribute("Pitch") != nullptr && instance->QueryFloatAttribute("Pitch", &pitch) != TIXML_SUCCESS) || (instance->Attribute("Roll") != nullptr && instance->QueryFloatAttribute("Roll", &roll) != TIXML_SUCCESS) || std::isfinite(pitch) == false || std::isfinite(roll) == false ||
 				    std::isfinite(position.x) == false || std::isfinite(position.y) == false || std::isfinite(position.z) == false || std::isfinite(yaw) == false || std::isfinite(scale) == false || scale <= 0.0f)
 				{
 					DK_ASSERT_LOG(false, "Invalid static mesh instance transform: %s", fullPath.c_str());
 					return false;
 				}
-				transforms.emplace_back(position, Quaternion(0.0f, 0.0f, yaw), float3(scale, scale, scale));
+				transforms.emplace_back(position, Quaternion(roll, pitch, yaw), float3(scale, scale, scale));
 			}
 			if (modelPath == nullptr || transforms.empty())
 			{
@@ -142,8 +155,15 @@ namespace DK
 			}
 			const ScopeString<DK_MAX_PATH> modelFullPath = GlobalPath::makeResourceFullPath(modelPath);
 			DKVector<StaticMeshModelRef> models;
-			if (loadStaticMeshModels(modelFullPath.c_str(), models) == false || createStaticMeshInstances(models, transforms, kStaticMeshChunkMeters, 0.0f, maximumViewDistance) == false)
+			if (loadStaticMeshModels(modelFullPath.c_str(), models) == false || createStaticMeshInstances(models, transforms, kStaticMeshChunkMeters, 0.0f, mediumDetailViewDistance) == false)
 				return false;
+			if (mediumDetailPath != nullptr)
+			{
+				const ScopeString<DK_MAX_PATH> mediumDetailFullPath = GlobalPath::makeResourceFullPath(mediumDetailPath);
+				DKVector<StaticMeshModelRef> mediumDetailModels;
+				if (loadStaticMeshModels(mediumDetailFullPath.c_str(), mediumDetailModels) == false || createStaticMeshInstances(mediumDetailModels, transforms, kStaticMeshChunkMeters, mediumDetailViewDistance, maximumViewDistance) == false)
+					return false;
+			}
 			if (lowDetailPath == nullptr)
 				continue;
 

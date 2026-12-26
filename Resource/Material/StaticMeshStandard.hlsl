@@ -16,6 +16,7 @@ struct VS_OUTPUT
     float4 _normal : NORMAL;
     float2 _uv : TEXCOORD0;
     float3 _worldOffset : TEXCOORD1;
+    float3 _viewPosition : TEXCOORD2;
 };
 
 #define DK_SHADER_OBJECT
@@ -63,6 +64,7 @@ VS_OUTPUT TransformStaticMeshVertex(StaticMeshVertex input, float4x4 worldMatrix
 
     output.position = mul(output.position, worldMatrix);
     output.position = mul(output.position, _cameraWorldMatrixInv);
+    output._viewPosition = output.position.xyz;
     output.position = mul(output.position, _cameraProjectionMatrix);
 
     output._normal = float4(transformNormal(input._normal, (float3x3)worldMatrix), 0);
@@ -114,11 +116,19 @@ float3 sampleWorldNormal(VS_OUTPUT input)
     return safeNormal(T * mapped.x + B * mapped.y + normal * mapped.z);
 }
 
-// 알파 컷오프에 걸리는 픽셀을 버리고, 남는 픽셀의 디퓨즈 텍스처 색을 반환한다.
-float4 sampleAlphaTestedDiffuse(float2 uv)
+// 잎 카드가 시선을 마주 보는 정도를 0~1로 반환한다. 옆으로 선 카드는 0에 가까워, 알파에 곱하면 납작한 판이 드러나기 전에 사라진다.
+float evaluateLeafCardFacing(float3 viewPosition)
+{
+    const float3 planeNormal = cross(ddx(viewPosition), ddy(viewPosition));
+    const float facing = abs(dot(planeNormal, viewPosition)) * rsqrt(max(dot(planeNormal, planeNormal) * dot(viewPosition, viewPosition), 1e-30f));
+    return smoothstep(0.04f, 0.32f, facing);
+}
+
+// alphaScale을 곱한 알파가 컷오프에 걸리는 픽셀을 버리고, 남는 픽셀의 디퓨즈 텍스처 색을 반환한다.
+float4 sampleAlphaTestedDiffuse(float2 uv, float alphaScale)
 {
     const float4 albedo = getTexture(_diffuseTexture).Sample(bilinearRepeatSampler, uv);
-    const float alpha = albedo.w * _opacity;
+    const float alpha = albedo.w * _opacity * alphaScale;
     if (alpha <= 0.0f || alpha < _alphaCutoff)
         clip(-1);
     return albedo;
@@ -127,12 +137,13 @@ float4 sampleAlphaTestedDiffuse(float2 uv)
 // 깊이 전용 섀도 패스에서 알파 테스트만 수행한다.
 void PSMainShadow(VS_OUTPUT input)
 {
-    sampleAlphaTestedDiffuse(input._uv);
+    sampleAlphaTestedDiffuse(input._uv, 1.0f);
 }
 
 GBufferOutput PSMain(VS_OUTPUT input)
 {
-    const float4 albedo = sampleAlphaTestedDiffuse(input._uv);
+    const float alphaScale = _foliageTransmission > 0.0f ? evaluateLeafCardFacing(input._viewPosition) : 1.0f;
+    const float4 albedo = sampleAlphaTestedDiffuse(input._uv, alphaScale);
     const float3 normal = sampleWorldNormal(input);
 
     float metallic = _metallic;
