@@ -118,7 +118,7 @@ void CSUpdate(uint3 id : SV_DispatchThreadID)
     const float2 h0 = H0_Tex[id.xy].xy;
 
     // 반대편 주파수 -k의 인덱스 계산 (N - id)
-    const uint2 targetIdx = (uint2(N, N) - id.xy);// % uint2(N, N);
+    const uint2 targetIdx = (uint2(N, N) - id.xy) % uint2(N, N);
     const float2 h0_minus_k = H0_Tex[targetIdx].xy;
     // -k 주파수의 켤레 복소수
     const float2 h0_minus_k_conj = float2(h0_minus_k.x, -h0_minus_k.y);
