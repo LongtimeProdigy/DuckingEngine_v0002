@@ -61,7 +61,7 @@ void CSRadiance(uint3 id : SV_DispatchThreadID)
             const float3 transmittanceIntegral = atmosphereIntervalMeanTransmittance(tau, transmittance) * width;
 
             const float sunRadialProjection = atmosphereRadialProjection(cameraRelativePosition, sunDir, height);
-            const float sunVisibility = evaluateSurfaceSunVisibility(cameraRelativePosition, false);
+            const float sunVisibility = evaluateSurfaceSunVisibility(cameraRelativePosition, 0.0f, false);
             const float cloudSunTransmittance = sampleCloudSunTransmittance(cameraRelativePosition, height, sunDir);
             const float3 isotropicScattering = betaR * density.x + betaM * density.y + cloudScattering;
             const float3 source = 

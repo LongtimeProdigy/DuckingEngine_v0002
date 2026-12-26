@@ -48,7 +48,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     const float2 texelSize = captureSize / DK_SHADOW_CASCADE_MAP_SIZE;
     const float projectedTexelArea = texelSize.x * texelSize.y;
     const Texture2D<float4> surfaceDepth = getTexture(shadowCascade._depthIndex);
-    const float depthBias = _shadowBias / shadowCascade._forward.w;
+    const float depthBias = getCascadeDepthBias(shadowCascade);
     const float3 sunIrradiance = atmosphereSunIrradiance();
     float3 bounce = 0.0f;
     if (_shadowCascadesEnabled != 0u)
