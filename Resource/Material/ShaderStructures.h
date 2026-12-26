@@ -174,6 +174,11 @@ DK_SHADER_CBUFFER(AtmosphereConstantBuffer, b1)
     DK_SHADER_UINT _multipleScatteringLutIndex DK_SHADER_DEFAULT(0);
     float _multipleScatteringStrength DK_SHADER_DEFAULT(1.0f);
     DK_SHADER_UINT _multipleScatteringMaxOrder DK_SHADER_DEFAULT(4);
+    // 지면 가까이 깔리는 안개. 높이가 _fogFalloffHeight만큼 올라갈 때마다 1/e로 옅어진다.
+    float _fogExtinction DK_SHADER_DEFAULT(0.0018f);       // _fogBaseWorldHeight에서의 소멸계수(1/m)
+    float _fogBaseWorldHeight DK_SHADER_DEFAULT(45.0f);
+    float _fogFalloffHeight DK_SHADER_DEFAULT(28.0f);
+    float _fogAnisotropy DK_SHADER_DEFAULT(0.6f);          // 태양 쪽을 볼 때 안개가 밝아지는 정도(Henyey-Greenstein g)
 
 #if defined(__cplusplus) && defined(_DK_DEBUG_)
     void validate() const;
@@ -607,7 +612,7 @@ struct GpuAssertRecord
     static_assert(offsetof(ShadowCascadeConstantBuffer, _shadowBiasTexelCount) == 8);
     static_assert(offsetof(ShadowCascadeConstantBuffer, _shadowCascadeBlend) == 12);
     static_assert(offsetof(ShadowCascadeConstantBuffer, _shadowCascades) == 16);
-    static_assert(sizeof(AtmosphereConstantBuffer) == 228, "Match the HLSL cbuffer layout");
+    static_assert(sizeof(AtmosphereConstantBuffer) == 244, "Match the HLSL cbuffer layout");
     static_assert(offsetof(AtmosphereConstantBuffer, _multipleScatteringLutIndex) == 216, "Match HLSL multiple-scattering controls");
     static_assert(offsetof(AtmosphereConstantBuffer, _absorptionLayers) == 144, "Match HLSL absorption layers");
     static_assert(offsetof(AtmosphereConstantBuffer, _surfaceBounceIndex) == 140);

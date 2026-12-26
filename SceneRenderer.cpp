@@ -68,6 +68,10 @@ namespace DK
             DK_ASSERT_LOG(std::isfinite(_sunColor[channel]) && _sunColor[channel] >= 0.0f, "Invalid _sunColor[%u]=%g", channel, _sunColor[channel]);
             DK_ASSERT_LOG(std::isfinite(_planetCentre[channel]), "Invalid _planetCentre[%u]=%g", channel, _planetCentre[channel]);
         }
+        DK_ASSERT_LOG(std::isfinite(_fogExtinction) && _fogExtinction >= 0.0f, "Invalid _fogExtinction=%g", _fogExtinction);
+        DK_ASSERT_LOG(std::isfinite(_fogBaseWorldHeight), "Invalid _fogBaseWorldHeight=%g", _fogBaseWorldHeight);
+        DK_ASSERT_LOG(std::isfinite(_fogFalloffHeight) && _fogFalloffHeight > 0.0f, "Invalid _fogFalloffHeight=%g", _fogFalloffHeight);
+        DK_ASSERT_LOG(_fogAnisotropy >= 0.0f && _fogAnisotropy < 1.0f, "Invalid _fogAnisotropy=%g", _fogAnisotropy);
         DK_ASSERT_LOG(_surfaceBounceSamples <= SURFACE_BOUNCE_MAX_SAMPLES, "Invalid _surfaceBounceSamples=%u, maximum=%u", _surfaceBounceSamples, SURFACE_BOUNCE_MAX_SAMPLES);
         for (uint32 index = 0; index < DK_COUNT_OF(_absorptionLayers); ++index)
             _absorptionLayers[index].validate(index);
@@ -1613,6 +1617,11 @@ namespace DK
 					{
 						ImGui::SeparatorText("Tone mapping");
 						InspectorProperty("Exposure compensation (EV)", [&] { ImGui::DragFloat("##value", &atmosphere._exposureEV, 0.1f, -16.0f, 16.0f, "%.1f"); });
+						ImGui::SeparatorText("Ground fog");
+						InspectorProperty("Extinction at base (1/m)", [&] { ImGui::DragFloat("##value", &atmosphere._fogExtinction, 0.0001f, 0.0f, 0.1f, "%.4f"); });
+						InspectorProperty("Base height (m)", [&] { ImGui::DragFloat("##value", &atmosphere._fogBaseWorldHeight, 1.0f, 0.0f, 0.0f, "%.0f"); });
+						InspectorProperty("Falloff height (m)", [&] { ImGui::DragFloat("##value", &atmosphere._fogFalloffHeight, 1.0f, 1.0f, 2000.0f, "%.0f"); });
+						InspectorProperty("Scattering anisotropy", [&] { ImGui::SliderFloat("##value", &atmosphere._fogAnisotropy, 0.0f, 0.95f, "%.2f"); });
 						ImGui::SeparatorText("Bloom");
 						InspectorProperty("Intensity", [&] { ImGui::SliderFloat("##value", &atmosphere._bloomStrength, 0.0f, 1.0f, "%.2f"); });
 						InspectorProperty("Radius (px)", [&] { ImGui::DragFloat("##value", &atmosphere._bloomRadius, 1.0f, 1.0f, 32.0f, "%.0f"); });
