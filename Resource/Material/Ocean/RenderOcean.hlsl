@@ -31,7 +31,7 @@ VS_OUTPUT VSMain(VS_INPUT input)
     const float meterPerTexel = 1.0 / float(DK_OCEAN_TILE_LENGTH_METERS);
     const float2 uv =  (localPosition * meterPerTexel);
     //uv = abs(uv % 1.0f);
-    const float height = heightTexture.Load(uint3(uv * texSize, 0)).x;
+    const float height = heightTexture.Load(uint3(uint2(uv * texSize) % texSize, 0)).x;
 
     output.worldPos = float3(localPosition.x, height, localPosition.y);
 
