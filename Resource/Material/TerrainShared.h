@@ -1,8 +1,9 @@
 ﻿#ifndef DK_TERRAIN_SHARED_H
 #define DK_TERRAIN_SHARED_H
 
-// 카메라의 중심 Section과 인접 Section을 저장하는 CPU/GPU 공통 atlas 배치다.
-#define TERRAIN_SECTION_SLOT_COUNT_PER_SIDE 3u
+// 카메라의 중심 Section과 주변 Section을 저장하는 CPU/GPU 공통 atlas 배치다.
+// 7이면 반경 3 Section이라 카메라에서 사방으로 최소 3 Section(현재 월드에서 약 3 km)이 항상 상주한다. 현재 8x8 월드 전체를 덮지는 않는다.
+#define TERRAIN_SECTION_SLOT_COUNT_PER_SIDE 7u
 #define TERRAIN_SECTION_SLOT_COUNT (TERRAIN_SECTION_SLOT_COUNT_PER_SIDE * TERRAIN_SECTION_SLOT_COUNT_PER_SIDE)
 
 #ifdef __cplusplus
