@@ -1168,7 +1168,63 @@ namespace DK
 
 		return false;
 	}
-	void SceneRenderer::renderUI() noexcept
+	void SceneRenderer::drawStatsOverlay(const float deltaTime, const float positionY) noexcept
+	{
+		const DKArray<double, 3> cameraPositionWorld = Camera::gMainCamera->getWorldPosition();
+		DKOptional<double> cameraSpeed;
+		if (_previousStatsCameraPositionWorld.has_value() && deltaTime > 0.0f)
+		{
+			const double dx = cameraPositionWorld[0] - _previousStatsCameraPositionWorld.value()[0];
+			const double dy = cameraPositionWorld[1] - _previousStatsCameraPositionWorld.value()[1];
+			const double dz = cameraPositionWorld[2] - _previousStatsCameraPositionWorld.value()[2];
+			cameraSpeed = std::sqrt(dx * dx + dy * dy + dz * dz) / deltaTime;
+		}
+		_previousStatsCameraPositionWorld = cameraPositionWorld;
+
+		const ImGuiViewport* viewport = ImGui::GetMainViewport();
+		const ImGuiStyle& style = ImGui::GetStyle();
+		// DPI 설정과 무관하게 화면 높이에 비례한 크기(높이 1080 기준 32px)로 고정한다.
+		const float fontPixelSize = viewport->Size.y * 32.0f / 1080.0f;
+		ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + fontPixelSize * 0.75f, positionY));
+		ImGui::SetNextWindowViewport(viewport->ID);
+		ImGui::SetNextWindowBgAlpha(0.6f);
+		ImGui::PushFont(nullptr, fontPixelSize / (style.FontScaleMain * style.FontScaleDpi));
+		const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoDocking;
+		if (ImGui::Begin("##StatsOverlay", nullptr, flags))
+		{
+			// 기본 글꼴은 고정폭이므로 자릿수 폭을 맞추면 값이 흔들리지 않는다.
+			ImGui::Text("%-18s%8.1f ms", "Frame", 1000.0f / ImGui::GetIO().Framerate);
+
+			const double gpuFrameMs = DuckingEngine::getInstance().GetRenderModuleWritable().getGpuFrameMilliseconds();
+			if (gpuFrameMs >= 0.0)
+				ImGui::Text("%-18s%8.1f ms", "GPU frame", gpuFrameMs);
+			else
+				ImGui::Text("%-18s%8s ms", "GPU frame", "--");
+
+			SceneManager::Terrain& terrain = DuckingEngine::getInstance().getSceneManagerWritable().getTerrainWritable();
+			if (terrain._streamingBuffer != nullptr)
+			{
+				const RenderModule& renderModule = DuckingEngine::getInstance().GetRenderModuleWritable();
+				const DKArray<ITexture*, 5> cacheTextures = { terrain._heightCache.get(), terrain._normalCache.get(), terrain._pageTable.get(), terrain._overviewHeightAtlas.get(), terrain._overviewNormalAtlas.get() };
+				uint64 cacheByteCount = 0;
+				for (ITexture* texture : cacheTextures)
+					cacheByteCount += renderModule.getAllocationByteCount(*texture);
+
+				ImGui::Text("%-18s%8.1f MiB", "Terrain GPU cache", cacheByteCount / (1024.0 * 1024.0));
+				ImGui::Text("%-18s%8u", "Tiles resident", terrain._residentTileCount);
+				ImGui::Text("%-18s%8u", "Tiles pending", terrain._pendingTileCount);
+			}
+
+			ImGui::Text("%-18s%8.0f m", "Altitude (Y)", cameraPositionWorld[1]);
+			if (cameraSpeed.has_value())
+				ImGui::Text("%-18s%8.0f m/s", "Speed", cameraSpeed.value());
+			else
+				ImGui::Text("%-18s%8s m/s", "Speed", "--");
+		}
+		ImGui::End();
+		ImGui::PopFont();
+	}
+	void SceneRenderer::renderUI(const float deltaTime) noexcept
 	{
 		RenderModule& renderModule = DuckingEngine::getInstance().GetRenderModuleWritable();
 
@@ -1293,6 +1349,10 @@ namespace DK
 			}
 			ImGui::End();
 		}
+		if (showUI && _statsOverlayEnabled)
+			drawStatsOverlay(deltaTime, viewport->WorkPos.y + margin * 2.0f + toolbarHeight);
+		else
+			_previousStatsCameraPositionWorld.reset();
 		if (showUI && showSettings)
 		{
 			// Seed a default layout once; allow moving to other OS windows and persist it.
@@ -1572,6 +1632,7 @@ namespace DK
 								rtRenderer.resetAccumulation();
 							}
 						}
+						ImGui::Checkbox("Stats overlay", &_statsOverlayEnabled);
 						ImGui::TextDisabled("F1: show / hide all UI");
 						ImGui::EndTabItem();
 					}

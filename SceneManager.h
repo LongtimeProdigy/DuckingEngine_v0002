@@ -82,6 +82,8 @@ namespace DK
 			ITextureRef _overviewHeightAtlas;
 			ITextureRef _overviewNormalAtlas;
 			DKVector<TileCacheEntry> _tileCacheEntries;
+			uint32 _residentTileCount = 0;	// 현재 필요한 Tile 중 GPU 캐시에 올라온 개수
+			uint32 _pendingTileCount = 0;	// 현재 필요한 Tile 중 로딩·업로드를 기다리는 개수
 			static constexpr uint32 CACHE_SLOTS_PER_LOD = 72;
 
 			static constexpr const uint32 PATCH_CELL_COUNT_PER_SIDE = 64;

@@ -943,6 +943,8 @@ namespace DK
                 missingTiles.push_back(request);
         }
 
+        terrain._pendingTileCount = static_cast<uint32>(missingTiles.size());
+        terrain._residentTileCount = static_cast<uint32>(currentTiles.size()) - terrain._pendingTileCount;
         terrain._streamer.request(currentSections, missingSections, missingTiles);
         terrain._streamingBuffer->upload(&constants);
         if (terrain.hasGrid())
