@@ -155,6 +155,107 @@ namespace DK
 		return true;
 	}
 
+	// 8비트 이미지의 전체 밉 체인을 만들어 텍스처를 생성한다. sRGB 색은 선형 공간에서 평균한다.
+	// 0보다 큰 alphaCutoff를 주면 먼 밉에서 잎이 얇아지거나 뭉치지 않도록, 알파 테스트를 통과하는 비율을 원본과 같게 맞춘다.
+	static ITextureRef createMippedTexture(RenderModule& renderModule, const tinygltf::Image& image, const DXGI_FORMAT format, const float alphaCutoff)
+	{
+		const uint32 channelCount = static_cast<uint32>(image.component);
+		const bool isColor = format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+		float linearValues[256];
+		for (uint32 value = 0; value < 256; ++value)
+		{
+			const float normalized = static_cast<float>(value) / 255.0f;
+			linearValues[value] = isColor ? powf(normalized, 2.2f) : normalized;
+		}
+
+		DKVector<DKVector<uint8>> mips(1);
+		mips[0].assign(image.image.begin(), image.image.end());
+		DKVector<D3D12_SUBRESOURCE_DATA> subresources;
+		uint32 width = static_cast<uint32>(image.width);
+		uint32 height = static_cast<uint32>(image.height);
+		const auto addSubresource = [&subresources, channelCount](const DKVector<uint8>& mip, const uint32 mipWidth, const uint32 mipHeight)
+		{
+			D3D12_SUBRESOURCE_DATA subresource = {};
+			subresource.pData = mip.data();
+			subresource.RowPitch = static_cast<LONG_PTR>(mipWidth) * channelCount;
+			subresource.SlicePitch = subresource.RowPitch * mipHeight;
+			subresources.push_back(subresource);
+		};
+		const auto countOpaqueTexels = [alphaCutoff](const DKVector<uint8>& mip, const float alphaScale)
+		{
+			uint32 count = 0;
+			for (uint32 index = 3; index < mip.size(); index += 4)
+				count += static_cast<float>(mip[index]) * alphaScale >= alphaCutoff * 255.0f ? 1 : 0;
+			return static_cast<float>(count) / static_cast<float>(mip.size() / 4);
+		};
+		const bool keepsAlphaCoverage = channelCount == 4 && alphaCutoff > 0.0f;
+		const float alphaCoverage = keepsAlphaCoverage ? countOpaqueTexels(mips[0], 1.0f) : 0.0f;
+
+		addSubresource(mips[0], width, height);
+		while (width > 1 || height > 1)
+		{
+			const uint32 mipWidth = width > 1 ? width / 2 : 1;
+			const uint32 mipHeight = height > 1 ? height / 2 : 1;
+			const DKVector<uint8>& source = mips.back();
+			DKVector<uint8> mip(mipWidth * mipHeight * channelCount);
+			for (uint32 y = 0; y < mipHeight; ++y)
+			{
+				const uint32 sourceY[2] = { y * 2, y * 2 + 1 < height ? y * 2 + 1 : y * 2 };
+				for (uint32 x = 0; x < mipWidth; ++x)
+				{
+					const uint32 sourceX[2] = { x * 2, x * 2 + 1 < width ? x * 2 + 1 : x * 2 };
+					for (uint32 channel = 0; channel < channelCount; ++channel)
+					{
+						const bool isColorChannel = isColor && channel < 3;
+						float sum = 0.0f;
+						for (const uint32 texelY : sourceY)
+						{
+							for (const uint32 texelX : sourceX)
+							{
+								const uint8 value = source[(texelY * width + texelX) * channelCount + channel];
+								sum += isColorChannel ? linearValues[value] : static_cast<float>(value) / 255.0f;
+							}
+						}
+						const float average = sum * 0.25f;
+						mip[(y * mipWidth + x) * channelCount + channel] = static_cast<uint8>((isColorChannel ? powf(average, 1.0f / 2.2f) : average) * 255.0f + 0.5f);
+					}
+				}
+			}
+			width = mipWidth;
+			height = mipHeight;
+			mips.push_back(DK::move(mip));
+		}
+
+		width = static_cast<uint32>(image.width);
+		height = static_cast<uint32>(image.height);
+		for (uint32 mipIndex = 1; mipIndex < mips.size(); ++mipIndex)
+		{
+			DKVector<uint8>& mip = mips[mipIndex];
+			width = width > 1 ? width / 2 : 1;
+			height = height > 1 ? height / 2 : 1;
+			if (keepsAlphaCoverage)
+			{
+				float minimumScale = 0.0f;
+				float maximumScale = 4.0f;
+				for (uint32 iteration = 0; iteration < 10; ++iteration)
+				{
+					const float alphaScale = 0.5f * (minimumScale + maximumScale);
+					if (countOpaqueTexels(mip, alphaScale) > alphaCoverage)
+						maximumScale = alphaScale;
+					else
+						minimumScale = alphaScale;
+				}
+				for (uint32 index = 3; index < mip.size(); index += 4)
+				{
+					const float alpha = static_cast<float>(mip[index]) * maximumScale;
+					mip[index] = static_cast<uint8>(alpha < 255.0f ? alpha : 255.0f);
+				}
+			}
+			addSubresource(mip, width, height);
+		}
+		return renderModule.createTexture(DK_DEBUG_NAME(image.uri.c_str()), static_cast<uint32>(image.width), static_cast<uint32>(image.height), subresources.data(), static_cast<uint8>(subresources.size()), format, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, true, false);
+	}
+
 	bool SceneObjectManager::loadStaticMeshModels(const char* path, DKVector<StaticMeshModelRef>& models)
 	{
 		tinygltf::TinyGLTF loader;
@@ -189,11 +290,16 @@ namespace DK
 		DKVector<ITextureRef> linearTextures(gltfModel.textures.size());
 		DKVector<bool> surfaceTextures(gltfModel.textures.size(), false);
 		DKVector<bool> baseColorTextures(gltfModel.textures.size(), false);
+		DKVector<float> alphaCutoffs(gltfModel.textures.size(), 0.0f);
 		for (const tinygltf::Material& material : gltfModel.materials)
 		{
 			const int textureIndex = material.pbrMetallicRoughness.baseColorTexture.index;
 			if (textureIndex >= 0 && static_cast<size_t>(textureIndex) < baseColorTextures.size())
+			{
 				baseColorTextures[textureIndex] = true;
+				if (material.alphaMode == "MASK")
+					alphaCutoffs[textureIndex] = static_cast<float>(material.alphaCutoff);
+			}
 			for (const int index : { material.normalTexture.index, material.pbrMetallicRoughness.metallicRoughnessTexture.index, material.occlusionTexture.index })
 			{
 				if (index >= 0 && static_cast<size_t>(index) < surfaceTextures.size())
@@ -246,13 +352,13 @@ namespace DK
 			}
 			}
 
-			textures[i] = renderModule.createTexture(DK_DEBUG_NAME(src.uri.c_str()), src.width, src.height, src.image.data(), format, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, true, false);
+			textures[i] = createMippedTexture(renderModule, src, format, alphaCutoffs[i]);
 			if (textures[i] == nullptr)
 				return false;
 			linearTextures[i] = textures[i];
 			if (surfaceTextures[i] && format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB)
 			{
-				linearTextures[i] = renderModule.createTexture(DK_DEBUG_NAME(src.uri.c_str()), src.width, src.height, src.image.data(), DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, true, false);
+				linearTextures[i] = createMippedTexture(renderModule, src, DXGI_FORMAT_R8G8B8A8_UNORM, 0.0f);
 				if (linearTextures[i] == nullptr)
 					return false;
 			}

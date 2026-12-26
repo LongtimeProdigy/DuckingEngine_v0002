@@ -1190,12 +1190,13 @@ namespace DK
 		sampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
 
 		D3D12_STATIC_SAMPLER_DESC samplerRepeatBilinear = {};
-		samplerRepeatBilinear.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
+		samplerRepeatBilinear.Filter = D3D12_FILTER_ANISOTROPIC;
 		samplerRepeatBilinear.AddressU = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
 		samplerRepeatBilinear.AddressV = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
 		samplerRepeatBilinear.AddressW = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
 		samplerRepeatBilinear.MipLODBias = 0;
-		samplerRepeatBilinear.MaxAnisotropy = 0;
+		// 비스듬히 보이는 잎 카드와 지면이 뭉개지지 않게 한다.
+		samplerRepeatBilinear.MaxAnisotropy = 8;
 		samplerRepeatBilinear.ComparisonFunc = D3D12_COMPARISON_FUNC_NEVER;
 		samplerRepeatBilinear.BorderColor = D3D12_STATIC_BORDER_COLOR_TRANSPARENT_BLACK;
 		samplerRepeatBilinear.MinLOD = 0.0f;
