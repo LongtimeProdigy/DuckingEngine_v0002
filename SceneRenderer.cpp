@@ -163,6 +163,7 @@ namespace DK
 		_skyLightingPass = renderModule.findRenderPass("AtmosphereSkyLightingPass");
 		_oceanPass = renderModule.findRenderPass("OceanRenderPass");
 		_gbufferResolvePass = renderModule.findRenderPass("GBufferRenderPass");
+		_ambientOcclusionPass = renderModule.findRenderPass("AmbientOcclusionRenderPass");
 		_atmospherePass = renderModule.findRenderPass("AtmosphereRenderPass");
 		_bloomHorizontalPass = renderModule.findRenderPass("BloomHorizontalRenderPass");
 		_bloomVerticalPass = renderModule.findRenderPass("BloomVerticalRenderPass");
@@ -182,7 +183,7 @@ namespace DK
 
 		if (_cloudNoisePass == nullptr || _cloudShadowPass == nullptr || _cloudSkyPass == nullptr || _transmittancePass == nullptr || _multipleScatteringPass == nullptr ||
 			_surfaceBouncePass == nullptr || _skyLightingPass == nullptr || _oceanPass == nullptr ||
-			_gbufferResolvePass == nullptr || _atmospherePass == nullptr || _bloomHorizontalPass == nullptr ||
+			_ambientOcclusionPass == nullptr || _gbufferResolvePass == nullptr || _atmospherePass == nullptr || _bloomHorizontalPass == nullptr ||
 			_bloomVerticalPass == nullptr || _finalOutputPass == nullptr || _mainGeometryPass == nullptr ||
 			_mainGeometryClearPass == nullptr)
 			return false;
@@ -223,7 +224,7 @@ namespace DK
 				return false;
 		}
 
-		const RenderPass* postProcess[] = { _gbufferResolvePass, _atmospherePass, _bloomHorizontalPass, _bloomVerticalPass };
+		const RenderPass* postProcess[] = { _ambientOcclusionPass, _gbufferResolvePass, _atmospherePass, _bloomHorizontalPass, _bloomVerticalPass };
 		for (const RenderPass* pass : postProcess)
 		{
 			const RenderTarget* target = pass->_binding._target;
@@ -858,6 +859,10 @@ namespace DK
         if (_surfaceBounce == nullptr)
 			return false;
 
+		_ambientOcclusionConstantBuffer = renderModule.createConstantBuffer(sizeof(AmbientOcclusionConstantBuffer), DK_DEBUG_NAME(L"AmbientOcclusionConstantBuffer"));
+		if (_ambientOcclusionConstantBuffer == nullptr)
+			return false;
+
 		_shadowCascadeConstantBuffer = renderModule.createConstantBuffer(sizeof(ShadowCascadeConstantBuffer), DK_DEBUG_NAME(L"ShadowCascadeConstantBuffer"));
 		if (_shadowCascadeConstantBuffer == nullptr)
 			return false;
@@ -958,6 +963,8 @@ namespace DK
 			const float3 lightDirection(0, -Math::sin(sunAngle), -Math::cos(sunAngle));
 			const bool shadowCascadesEnabled = _renderLocalScene && (_shadowCascadeConstantBufferData._shadowStrength > 0.0f || atmosphere._surfaceBounceStrength > 0.0f);
 			prepareShadowCascades(cameraPosition, lightDirection, shadowCascadesEnabled);
+
+			_ambientOcclusionConstantBuffer->upload(&_ambientOcclusionConstantBufferData);
 		}
 
 		{
@@ -1503,6 +1510,8 @@ namespace DK
 #endif
 						}
 						InspectorProperty("Foliage transmission", [&] { ImGui::Checkbox("##value", &_foliageTransmissionEnabled); });
+						InspectorProperty("Ambient occlusion radius (m)", [&] { ImGui::SliderFloat("##value", &_ambientOcclusionConstantBufferData._ambientOcclusionRadius, 0.1f, 4.0f, "%.1f"); });
+						InspectorProperty("Ambient occlusion strength", [&] { ImGui::SliderFloat("##value", &_ambientOcclusionConstantBufferData._ambientOcclusionStrength, 0.0f, 1.0f, "%.2f"); });
 						if (ImGui::CollapsingHeader("Scattering"))
 						{
 							InspectorProperty("Rayleigh height", [&] { ImGui::InputFloat("##value", &atmosphere._rayleighHeight, 0, 0, "%.6f"); });
@@ -2644,6 +2653,7 @@ namespace DK
         //if (!raytraced)
 		const RenderPassTargets& gbuffer = _mainGeometryPass->_binding._target->_targets;
 		const ITextureRef& lighting = _gbufferResolvePass->_binding._target->_targets._colors[0]._texture;
+		const ITextureRef& ambientOcclusion = _ambientOcclusionPass->_binding._target->_targets._colors[0]._texture;
 		const ITextureRef& atmosphere = _atmospherePass->_binding._target->_targets._colors[0]._texture;
 		const ITextureRef& horizontal = _bloomHorizontalPass->_binding._target->_targets._colors[0]._texture;
 		const ITextureRef& vertical = _bloomVerticalPass->_binding._target->_targets._colors[0]._texture;
@@ -2772,14 +2782,34 @@ namespace DK
 			drawGrass(renderModule);
 		renderModule.finishRenderPass();
 
+		// 조명 단계에서 쓸 화면 공간 차폐를 GBuffer의 깊이와 법선으로 구한다.
+		startRenderPass(renderModule, *_ambientOcclusionPass);
+		{
+			startPipeline("AmbientOcclusionPipeline");
+			{
+				for (uint32 i = 0; i < gbuffer._colorCount; ++i)
+					renderModule.resourceBarrierTransition(gbuffer._colors[i]._texture->getTextureBuffer(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+				renderModule.resourceBarrierTransition(gbuffer._depth._texture->getTextureBuffer(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+				setRootConstantParameter("_normalRoughnessIndex", gbuffer._colors[1]._texture->getSRV());
+				setRootConstantParameter("_depthIndex", gbuffer._depth._texture->getSRV());
+				setConstantBuffer("SceneConstantBuffer", _sceneConstantBuffer);
+				setConstantBuffer("AmbientOcclusionConstantBuffer", _ambientOcclusionConstantBuffer);
+				SceneManager::PostProcess& postProcess = DuckingEngine::getInstance().getSceneManagerWritable().getPostProcessWritable();
+				renderModule.setVertexBuffers(0, 1, postProcess._mesh._vertexBufferView.get());
+				renderModule.setIndexBuffer(postProcess._mesh._indexBufferView.get());
+				renderModule.drawIndexedInstanced(static_cast<UINT>(postProcess._mesh._indexCount), 1, 0, 0, 0);
+			}
+			endPipeline();
+		}
+		endRenderPass();
+
 		// Resolve material attributes to HDR radiance before atmosphere and bloom.
         startRenderPass(renderModule, *_gbufferResolvePass);
 		{
 			startPipeline("GBufferPipeline");
 			{
-				for (uint32 i = 0; i < gbuffer._colorCount; ++i)
-					renderModule.resourceBarrierTransition(gbuffer._colors[i]._texture->getTextureBuffer(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-				renderModule.resourceBarrierTransition(gbuffer._depth._texture->getTextureBuffer(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+				renderModule.resourceBarrierTransition(ambientOcclusion->getTextureBuffer(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+				setRootConstantParameter("_ambientOcclusionIndex", ambientOcclusion->getSRV());
 				setRootConstantParameter("_baseColorIndex", gbuffer._colors[0]._texture->getSRV());
 				setRootConstantParameter("_normalRoughnessIndex", gbuffer._colors[1]._texture->getSRV());
 				setRootConstantParameter("_materialIndex", gbuffer._colors[2]._texture->getSRV());
@@ -2790,6 +2820,7 @@ namespace DK
 				setConstantBuffer("AtmosphereConstantBuffer", _atmosphereConstantBuffer);
 				setConstantBuffer("ShadowCascadeConstantBuffer", _shadowCascadeConstantBuffer);
 				setConstantBuffer("CloudConstantBuffer", _cloudConstantBuffer);
+				setConstantBuffer("AmbientOcclusionConstantBuffer", _ambientOcclusionConstantBuffer);
 				SceneManager::PostProcess& postProcess = DuckingEngine::getInstance().getSceneManagerWritable().getPostProcessWritable();
 				renderModule.setVertexBuffers(0, 1, postProcess._mesh._vertexBufferView.get());
 				renderModule.setIndexBuffer(postProcess._mesh._indexBufferView.get());

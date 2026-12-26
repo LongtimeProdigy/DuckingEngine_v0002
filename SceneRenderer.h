@@ -92,6 +92,7 @@ namespace DK
 		RenderPass* _oceanPass = nullptr;
 		bool _oceanInitialSpectrumValid = false;
 		RenderPass* _gbufferResolvePass = nullptr;
+		RenderPass* _ambientOcclusionPass = nullptr;
 		RenderPass* _atmospherePass = nullptr;
 		RenderPass* _bloomHorizontalPass = nullptr;
 		RenderPass* _bloomVerticalPass = nullptr;
@@ -174,6 +175,9 @@ namespace DK
         // 그림자 캐스케이드
         ShadowCascadeConstantBuffer _shadowCascadeConstantBufferData;
         IBufferRef _shadowCascadeConstantBuffer = nullptr;
+        // 화면 공간 환경광 차폐
+        AmbientOcclusionConstantBuffer _ambientOcclusionConstantBufferData;
+        IBufferRef _ambientOcclusionConstantBuffer;
         //// Surface
         bool _surfaceTransportValid = false;
         uint64 _lastSurfaceTransportUpdate = 0;

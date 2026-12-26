@@ -7,6 +7,10 @@
 #include "GBufferCommon.hlsl"
 #include "Atmosphere/AtmosphereSkyLighting.hlsl"
 #include "ShadowCascades.hlsl"
+
+#define DK_SHADER_AMBIENT_OCCLUSION
+#include "ShaderStructures.h"
+#undef DK_SHADER_AMBIENT_OCCLUSION
 #include "CommonMathConstant.hlsl"
 
 cbuffer GBufferConstants : register(b2)
@@ -15,6 +19,7 @@ cbuffer GBufferConstants : register(b2)
     uint _normalRoughnessIndex;
     uint _materialIndex;
     uint _depthIndex;
+    uint _ambientOcclusionIndex;
     uint _foliageTransmissionEnabled;
 };
 
@@ -36,6 +41,27 @@ float3 leafTransmittedColor(float3 baseColor)
     return peak * pow(baseColor / peak, float3(0.9f, 1.0f, 2.2f));
 }
 
+// 주변 픽셀의 차폐를 깊이가 비슷한 것끼리 4x4로 평균해, 가려지지 않은 비율(0~1)을 반환한다.
+float resolveAmbientOcclusion(int2 pixel, float viewZ)
+{
+    const Texture2D<float4> source = getTexture(_ambientOcclusionIndex);
+    float visibility = 0.0f;
+    float totalWeight = 0.0f;
+    [unroll]
+    for (int y = -2; y < 2; ++y)
+    {
+        [unroll]
+        for (int x = -2; x < 2; ++x)
+        {
+            const float2 neighbor = source.Load(int3(clamp(pixel + int2(x, y), int2(0, 0), int2(_resolution) - 1), 0)).xy;
+            const float weight = saturate(1.0f - abs(neighbor.y - viewZ) / (0.02f * viewZ + 0.05f)) + 1e-4f;
+            visibility += neighbor.x * weight;
+            totalWeight += weight;
+        }
+    }
+    return lerp(1.0f, visibility / totalWeight, _ambientOcclusionStrength);
+}
+
 // 태양 원반 이외의 하늘 환경광
 float3 atmosphereSkyAmbient(float3 N, float3 V, float3 baseColor, float metallic, float roughness, float ao, float foliageTransmission)
 {
@@ -48,11 +74,16 @@ float3 atmosphereSkyAmbient(float3 N, float3 V, float3 baseColor, float metallic
     float3 diffuse = baseColor * sampleSkyBand(_skyFilteredIndex, N, SKY_DIFFUSE_BAND);
     if (foliageTransmission > 0.0f)
         diffuse = lerp(diffuse, leafTransmittedColor(baseColor) * sampleSkyBand(_skyFilteredIndex, -N, SKY_DIFFUSE_BAND), foliageTransmission);
+    // 밝은 표면은 틈 안에서 빛이 여러 번 튀어 덜 어둡다(Jimenez 2016의 다중 반사 근사식 계수).
+    const float3 diffuseOcclusion = max(ao, ((ao * (2.0404f * baseColor - 0.3324f) + (-4.7951f * baseColor + 0.6417f)) * ao + (2.7552f * baseColor + 0.6903f)) * ao);
+    // 틈에서는 반사 방향의 하늘도 가려진다. 거칠수록 확산광과 같은 비율에 가까워진다(Lagarde 2014).
+    const float specularOcclusion = saturate(pow(NoV + ao, exp2(-16.0f * roughness - 1.0f)) - 1.0f + ao);
+
     const float level = saturate(roughness) * float(SKY_SPECULAR_BAND_COUNT - 1u);
     const uint band0 = uint(level), band1 = min(band0 + 1u, SKY_SPECULAR_BAND_COUNT - 1u);
     const float3 R = reflect(-V, N);
     const float3 reflection = lerp(sampleSkyBand(_skyFilteredIndex, R, band0), sampleSkyBand(_skyFilteredIndex, R, band1), frac(level));    // 정반사 환경광
-    return ((1.0f - specularReflectance) * (1.0f - metallic) * diffuse / PI + specularReflectance * reflection) * saturate(ao) * _skyLightingStrength;
+    return ((1.0f - specularReflectance) * (1.0f - metallic) * diffuse * diffuseOcclusion / PI + specularReflectance * reflection * specularOcclusion) * _skyLightingStrength;
 }
 
 float4 PSMain(VS_OUTPUT input) : SV_Target
@@ -94,7 +125,8 @@ float4 PSMain(VS_OUTPUT input) : SV_Target
     const float3 F = F0 + (grazingReflectance - F0) * pow(1 - VoH, 5);           // 미세면에서 반사되는 비율, 비스듬한 각도에서는 반사율이 커짐 (프레넬)
     const float3 specular = D * G * F / max(4 * NoV * NoL, 0.001f); // 입사광을 카메라 방향으로 얼마나 반사하는지 나타내는 BRDF 값 (빛의 양이 아님!)
     const float foliageTransmission = _foliageTransmissionEnabled != 0u ? material.w : 0.0f;
-    const float3 ambient = atmosphereSkyAmbient(N, V, base.rgb, metallic, roughness, material.y, foliageTransmission);
+    const float ao = min(material.y, resolveAmbientOcclusion(pixel.xy, viewZ));
+    const float3 ambient = atmosphereSkyAmbient(N, V, base.rgb, metallic, roughness, ao, foliageTransmission);
     const float transmittedNoL = saturate(-signedNoL) * foliageTransmission;
     if (NoL + transmittedNoL <= 0.0f || _sunIrradiance <= 0.0f)
         return float4(ambient, 1);

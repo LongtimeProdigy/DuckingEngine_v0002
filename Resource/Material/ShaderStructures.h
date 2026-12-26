@@ -126,6 +126,17 @@ DK_SHADER_CBUFFER(ShadowCascadeConstantBuffer, b4)
 #endif
 #endif
 
+#if defined(__cplusplus) || defined(DK_SHADER_AMBIENT_OCCLUSION)
+#ifndef DK_SHARED_AMBIENT_OCCLUSION
+#define DK_SHARED_AMBIENT_OCCLUSION
+DK_SHADER_CBUFFER(AmbientOcclusionConstantBuffer, b5)
+{
+    float _ambientOcclusionRadius DK_SHADER_DEFAULT(1.2f);  // 주변 표면이 빛을 가리는 최대 거리(m)
+    float _ambientOcclusionStrength DK_SHADER_DEFAULT(1.0f);
+};
+#endif
+#endif
+
 #if defined(__cplusplus) || defined(DK_SHADER_ATMOSPHERE)
 #ifndef DK_SHARED_ATMOSPHERE_CONSTANT_BUFFER
 #define DK_SHARED_ATMOSPHERE_CONSTANT_BUFFER
@@ -602,6 +613,8 @@ struct GpuAssertRecord
     static_assert(offsetof(CloudConstantBuffer, _cloudSkyResolution) == 144);
     static_assert(offsetof(SceneConstantBuffer, _cameraWorldMatrix) == 32);
     static_assert(sizeof(AtmosphereAbsorptionLayer) == 32, "Match HLSL absorption layer");
+    static_assert(sizeof(AmbientOcclusionConstantBuffer) == 8);
+    static_assert(offsetof(AmbientOcclusionConstantBuffer, _ambientOcclusionStrength) == 4);
     static_assert(sizeof(ShadowCascade) == 80, "Match HLSL cascade layout");
     static_assert(offsetof(ShadowCascade, _albedoIndex) == 64);
     static_assert(offsetof(ShadowCascade, _normalIndex) == 68);
