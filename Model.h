@@ -47,18 +47,29 @@ namespace DK
 		Ptr<Material> _material;
 	};
 
+	// 모델 공간을 XZ 격자로 나눈 한 칸에 모인 잎. 수관 지도를 만들 때 쓴다.
+	struct FoliageColumn
+	{
+		float _x = 0.0f;
+		float _z = 0.0f;
+		float _bottom = FLT_MAX;
+		float _top = -FLT_MAX;
+		float _projectedLeafArea = 0.0f;	// 잎이 임의의 방향을 볼 때 한 방향에서 보이는 평균 면적(m^2)
+	};
+
 	class StaticMeshModel
 	{
 	public:
 		using SubMeshType = SubMesh<StaticMeshVertex>;
 
 	public:
-		StaticMeshModel(DKVector<SubMeshType>&& subMeshArr)
-			: _subMeshArr(DK::move(subMeshArr))
+		StaticMeshModel(DKVector<SubMeshType>&& subMeshArr, DKVector<FoliageColumn>&& foliageColumns = {})
+			: _subMeshArr(DK::move(subMeshArr)), _foliageColumns(DK::move(foliageColumns))
 		{}
 
 	private:
 		DK_REFLECTION_VECTOR_PROPERTY(SubMeshType, _subMeshArr);
+		DK_REFLECTION_VECTOR_PROPERTY(FoliageColumn, _foliageColumns);
 	};
 
 	class SkinnedMeshModel

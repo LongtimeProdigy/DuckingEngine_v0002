@@ -964,7 +964,11 @@ namespace DK
 			const bool shadowCascadesEnabled = _renderLocalScene && (_shadowCascadeConstantBufferData._shadowStrength > 0.0f || atmosphere._surfaceBounceStrength > 0.0f);
 			prepareShadowCascades(cameraPosition, lightDirection, shadowCascadesEnabled);
 
-			_ambientOcclusionConstantBuffer->upload(&_ambientOcclusionConstantBufferData);
+			_ambientOcclusionConstantBufferData._canopyMap = DuckingEngine::getInstance().GetSceneObjectManager().getCanopyMapConstants();
+			AmbientOcclusionConstantBuffer ambientOcclusion = _ambientOcclusionConstantBufferData;
+			if (_renderLocalScene == false || ambientOcclusion._canopyMap._maximumOpticalDepth <= 0.0f)
+				ambientOcclusion._canopyOcclusionEnabled = 0u;
+			_ambientOcclusionConstantBuffer->upload(&ambientOcclusion);
 		}
 
 		{
@@ -1510,6 +1514,8 @@ namespace DK
 #endif
 						}
 						InspectorProperty("Foliage transmission", [&] { ImGui::Checkbox("##value", &_foliageTransmissionEnabled); });
+						InspectorProperty("Canopy sky occlusion", [&] { ImGui::CheckboxFlags("##value", &_ambientOcclusionConstantBufferData._canopyOcclusionEnabled, 1u); });
+						InspectorProperty("Canopy scattered light", [&] { ImGui::SliderFloat("##value", &_ambientOcclusionConstantBufferData._canopyScatteringStrength, 0.0f, 4.0f, "%.2f"); });
 						InspectorProperty("Ambient occlusion radius (m)", [&] { ImGui::SliderFloat("##value", &_ambientOcclusionConstantBufferData._ambientOcclusionRadius, 0.1f, 4.0f, "%.1f"); });
 						InspectorProperty("Ambient occlusion strength", [&] { ImGui::SliderFloat("##value", &_ambientOcclusionConstantBufferData._ambientOcclusionStrength, 0.0f, 1.0f, "%.2f"); });
 						if (ImGui::CollapsingHeader("Scattering"))
@@ -2853,6 +2859,7 @@ namespace DK
 				setConstantBuffer("AtmosphereConstantBuffer", _atmosphereConstantBuffer);
 				setConstantBuffer("ShadowCascadeConstantBuffer", _shadowCascadeConstantBuffer);
 				setConstantBuffer("CloudConstantBuffer", _cloudConstantBuffer);
+				setConstantBuffer("AmbientOcclusionConstantBuffer", _ambientOcclusionConstantBuffer);
 
 				renderModule.setVertexBuffers(0, 1, postProcess._mesh._vertexBufferView.get());
 				renderModule.setIndexBuffer(postProcess._mesh._indexBufferView.get());

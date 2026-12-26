@@ -3,6 +3,7 @@
 
 #include "Atmosphere/AtmosphereIntegration.hlsl"
 #include "Atmosphere/AtmosphereSkyLighting.hlsl"
+#include "Canopy.hlsl"
 
 // 안개를 적분하는 최대 거리(m). 이보다 먼 시선은 안개층 위로 벗어나거나 이미 안개에 묻힌 것으로 본다.
 #define GROUND_FOG_MAXIMUM_DISTANCE 6000.0f
@@ -58,7 +59,9 @@ float3 composeGroundFog(float3 backgroundRadiance, float3 rayDirection, float ra
         const float stepTransmittance = exp(-extinction * stepLength);
         const float sunVisibility = evaluateSurfaceSunVisibility(samplePosition, 0.0f, false);
         const float cloudTransmittance = sunVisibility > 0.0f && _cloudShadowEnabled != 0u ? sampleCloudSunTransmittance(samplePosition, atmosphereHeight(samplePosition), sunDirection) : 1.0f;
-        radiance += transmittance * (1.0f - stepTransmittance) * (sunRadiance * sunVisibility * cloudTransmittance + skyRadiance);
+        // 숲속 안개는 수관에 가린 만큼 하늘빛을 덜 받는다. 먼 구간은 화면에서 작아 생략한다.
+        const float canopyTransmittance = stepIndex < GROUND_FOG_SHAFT_STEP_COUNT ? evaluateCanopyZenithTransmittance(getViewPosition() + samplePosition) : 1.0f;
+        radiance += transmittance * (1.0f - stepTransmittance) * (sunRadiance * sunVisibility * cloudTransmittance + skyRadiance * canopyTransmittance);
         transmittance *= stepTransmittance;
         stepStart = stepEnd;
     }

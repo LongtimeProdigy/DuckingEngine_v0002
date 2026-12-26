@@ -175,7 +175,7 @@ namespace DK
         // 그림자 캐스케이드
         ShadowCascadeConstantBuffer _shadowCascadeConstantBufferData;
         IBufferRef _shadowCascadeConstantBuffer = nullptr;
-        // 화면 공간 환경광 차폐
+        // 환경광 차폐와 수관의 하늘 가림
         AmbientOcclusionConstantBuffer _ambientOcclusionConstantBufferData;
         IBufferRef _ambientOcclusionConstantBuffer;
         //// Surface

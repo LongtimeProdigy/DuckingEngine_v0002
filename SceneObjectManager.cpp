@@ -181,6 +181,15 @@ namespace DK
 		return true;
 	}
 
+	// RGBA8 텍셀 중 알파에 alphaScale을 곱해 알파 테스트를 통과하는 비율(0~1)을 반환한다.
+	static float computeAlphaCoverage(const uint8* texels, const uint32 texelCount, const float alphaCutoff, const float alphaScale)
+	{
+		uint32 opaqueCount = 0;
+		for (uint32 index = 0; index < texelCount; ++index)
+			opaqueCount += static_cast<float>(texels[index * 4 + 3]) * alphaScale >= alphaCutoff * 255.0f ? 1 : 0;
+		return static_cast<float>(opaqueCount) / static_cast<float>(texelCount);
+	}
+
 	// 8비트 이미지의 전체 밉 체인을 만들어 텍스처를 생성한다. sRGB 색은 선형 공간에서 평균한다.
 	// 0보다 큰 alphaCutoff를 주면 먼 밉에서 잎이 얇아지거나 뭉치지 않도록, 알파 테스트를 통과하는 비율을 원본과 같게 맞춘다.
 	static ITextureRef createMippedTexture(RenderModule& renderModule, const tinygltf::Image& image, const DXGI_FORMAT format, const float alphaCutoff)
@@ -207,15 +216,8 @@ namespace DK
 			subresource.SlicePitch = subresource.RowPitch * mipHeight;
 			subresources.push_back(subresource);
 		};
-		const auto countOpaqueTexels = [alphaCutoff](const DKVector<uint8>& mip, const float alphaScale)
-		{
-			uint32 count = 0;
-			for (uint32 index = 3; index < mip.size(); index += 4)
-				count += static_cast<float>(mip[index]) * alphaScale >= alphaCutoff * 255.0f ? 1 : 0;
-			return static_cast<float>(count) / static_cast<float>(mip.size() / 4);
-		};
 		const bool keepsAlphaCoverage = channelCount == 4 && alphaCutoff > 0.0f;
-		const float alphaCoverage = keepsAlphaCoverage ? countOpaqueTexels(mips[0], 1.0f) : 0.0f;
+		const float alphaCoverage = keepsAlphaCoverage ? computeAlphaCoverage(mips[0].data(), width * height, alphaCutoff, 1.0f) : 0.0f;
 
 		addSubresource(mips[0], width, height);
 		while (width > 1 || height > 1)
@@ -266,7 +268,7 @@ namespace DK
 				for (uint32 iteration = 0; iteration < 10; ++iteration)
 				{
 					const float alphaScale = 0.5f * (minimumScale + maximumScale);
-					if (countOpaqueTexels(mip, alphaScale) > alphaCoverage)
+					if (computeAlphaCoverage(mip.data(), width * height, alphaCutoff, alphaScale) > alphaCoverage)
 						maximumScale = alphaScale;
 					else
 						minimumScale = alphaScale;
@@ -280,6 +282,151 @@ namespace DK
 			addSubresource(mip, width, height);
 		}
 		return renderModule.createTexture(DK_DEBUG_NAME(image.uri.c_str()), static_cast<uint32>(image.width), static_cast<uint32>(image.height), subresources.data(), static_cast<uint8>(subresources.size()), format, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, true, false);
+	}
+
+	// 알파 테스트로 그리는 잎 삼각형을 모델 공간의 XZ 격자에 모은다.
+	static void appendFoliageColumns(const DKVector<StaticMeshVertex>& vertices, const DKVector<uint32>& indices, const float alphaCoverage, DKHashMap<uint64, FoliageColumn>& columns)
+	{
+		constexpr float columnMeters = 2.0f;
+		for (uint32 index = 0; index + 2 < indices.size(); index += 3)
+		{
+			const float3& a = vertices[indices[index]]._position;
+			const float3& b = vertices[indices[index + 1]]._position;
+			const float3& c = vertices[indices[index + 2]]._position;
+			const float3 center = (a + b + c) * (1.0f / 3.0f);
+			const int32 columnX = static_cast<int32>(Math::floor(center.x / columnMeters));
+			const int32 columnZ = static_cast<int32>(Math::floor(center.z / columnMeters));
+			FoliageColumn& column = columns[(uint64(static_cast<uint32>(columnX)) << 32) | static_cast<uint32>(columnZ)];
+			column._x = (static_cast<float>(columnX) + 0.5f) * columnMeters;
+			column._z = (static_cast<float>(columnZ) + 0.5f) * columnMeters;
+			column._bottom = Math::min(column._bottom, center.y);
+			column._top = Math::max(column._top, center.y);
+			const float3 edgeB = b - a;
+			const float3 edgeC = c - a;
+			const float3 normal(edgeB.y * edgeC.z - edgeB.z * edgeC.y, edgeB.z * edgeC.x - edgeB.x * edgeC.z, edgeB.x * edgeC.y - edgeB.y * edgeC.x);
+			// 앞면만 그리는 삼각형이 임의의 방향을 볼 때 보이는 면적은 평균 1/4이다.
+			column._projectedLeafArea += 0.25f * 0.5f * normal.length() * alphaCoverage;
+		}
+	}
+
+	bool SceneObjectManager::createCanopyMap()
+	{
+		constexpr uint32 mapTexelCount = 2048;
+		// 한 칸에서 이보다 얇게 모인 잎은 풀이나 고사리로 보고 수관에서 뺀다.
+		constexpr float minimumCanopyThickness = 1.0f;
+		// 실제 잎은 가지마다 뭉쳐 있어 고르게 흩어진 잎보다 빛을 더 통과시킨다. 숲 여덟 지점에서 화면에 보이는 하늘 비율을 재어 맞춘 값이다.
+		constexpr float foliageClumpingFactor = 0.55f;
+
+		struct CanopySample
+		{
+			float _x;
+			float _z;
+			float _bottom;
+			float _top;
+			float _projectedLeafArea;
+		};
+		DKVector<CanopySample> samples;
+		float3 minimum(FLT_MAX, FLT_MAX, FLT_MAX);
+		float3 maximum(-FLT_MAX, -FLT_MAX, -FLT_MAX);
+		for (const StaticMeshInstanceBatch& batch : _staticMeshInstanceBatches)
+		{
+			// 같은 나무를 상세도마다 등록하므로 가장 가까운 상세도만 센다.
+			if (batch._minimumViewDistance > 0.0f)
+				continue;
+			for (const FoliageColumn& column : batch._model->get_foliageColumns())
+			{
+				if (column._top - column._bottom < minimumCanopyThickness)
+					continue;
+				for (const StaticMeshInstance& instance : batch._instances)
+				{
+					const float4 bottom = float4(column._x, column._bottom, column._z, 1.0f) * instance._worldMatrix;
+					const float4 top = float4(column._x, column._top, column._z, 1.0f) * instance._worldMatrix;
+					const float scale = (float3(top.x, top.y, top.z) - float3(bottom.x, bottom.y, bottom.z)).length() / (column._top - column._bottom);
+					const CanopySample sample = { bottom.x, bottom.z, bottom.y, top.y, column._projectedLeafArea * scale * scale };
+					samples.push_back(sample);
+					minimum = float3(Math::min(minimum.x, sample._x), Math::min(minimum.y, sample._bottom), Math::min(minimum.z, sample._z));
+					maximum = float3(Math::max(maximum.x, sample._x), Math::max(maximum.y, sample._top), Math::max(maximum.z, sample._z));
+				}
+			}
+		}
+		_canopyMap = nullptr;
+		_canopyMapConstants = CanopyMapConstants();
+		if (samples.empty())
+			return true;
+
+		// 가장자리 잎도 네 텍셀에 나눠 담을 수 있도록 한 텍셀씩 여유를 둔다.
+		const float texelMeters = Math::max(maximum.x - minimum.x, maximum.z - minimum.z) / static_cast<float>(mapTexelCount - 4);
+		const float originX = minimum.x - 2.0f * texelMeters;
+		const float originZ = minimum.z - 2.0f * texelMeters;
+		const float heightRange = maximum.y - minimum.y;
+		// x: 광학 깊이, y와 z: 광학 깊이를 곱한 수관 아래·위 높이(0~1)
+		DKVector<float3> texels(mapTexelCount * mapTexelCount, float3(0.0f, 0.0f, 0.0f));
+		for (const CanopySample& sample : samples)
+		{
+			const float texelX = (sample._x - originX) / texelMeters - 0.5f;
+			const float texelZ = (sample._z - originZ) / texelMeters - 0.5f;
+			const uint32 baseX = static_cast<uint32>(texelX);
+			const uint32 baseZ = static_cast<uint32>(texelZ);
+			const float opticalDepth = foliageClumpingFactor * sample._projectedLeafArea / (texelMeters * texelMeters);
+			for (uint32 corner = 0; corner < 4; ++corner)
+			{
+				const uint32 offsetX = corner & 1;
+				const uint32 offsetZ = corner >> 1;
+				const float blendX = texelX - static_cast<float>(baseX);
+				const float blendZ = texelZ - static_cast<float>(baseZ);
+				const float weightedDepth = opticalDepth * (offsetX == 0 ? 1.0f - blendX : blendX) * (offsetZ == 0 ? 1.0f - blendZ : blendZ);
+				texels[(baseZ + offsetZ) * mapTexelCount + baseX + offsetX] += float3(weightedDepth, weightedDepth * (sample._bottom - minimum.y) / heightRange, weightedDepth * (sample._top - minimum.y) / heightRange);
+			}
+		}
+		float maximumOpticalDepth = 0.0f;
+		for (const float3& texel : texels)
+			maximumOpticalDepth = Math::max(maximumOpticalDepth, texel.x);
+
+		DKVector<DKVector<uint16>> mips;
+		DKVector<D3D12_SUBRESOURCE_DATA> subresources;
+		for (uint32 mipTexelCount = mapTexelCount; mipTexelCount > 0; mipTexelCount /= 2)
+		{
+			if (mipTexelCount < mapTexelCount)
+			{
+				DKVector<float3> averaged(mipTexelCount * mipTexelCount);
+				for (uint32 z = 0; z < mipTexelCount; ++z)
+				{
+					for (uint32 x = 0; x < mipTexelCount; ++x)
+					{
+						const uint32 source = (z * 2 * mipTexelCount + x) * 2;
+						averaged[z * mipTexelCount + x] = (texels[source] + texels[source + 1] + texels[source + mipTexelCount * 2] + texels[source + mipTexelCount * 2 + 1]) * 0.25f;
+					}
+				}
+				texels = DK::move(averaged);
+			}
+			DKVector<uint16> mip(texels.size() * 4);
+			const float encodeScale = 65535.0f / maximumOpticalDepth;
+			for (uint32 index = 0; index < texels.size(); ++index)
+			{
+				mip[index * 4] = static_cast<uint16>(texels[index].x * encodeScale + 0.5f);
+				mip[index * 4 + 1] = static_cast<uint16>(texels[index].y * encodeScale + 0.5f);
+				mip[index * 4 + 2] = static_cast<uint16>(texels[index].z * encodeScale + 0.5f);
+				mip[index * 4 + 3] = 65535;
+			}
+			mips.push_back(DK::move(mip));
+			D3D12_SUBRESOURCE_DATA subresource = {};
+			subresource.pData = mips.back().data();
+			subresource.RowPitch = static_cast<LONG_PTR>(mipTexelCount) * 4 * sizeof(uint16);
+			subresource.SlicePitch = subresource.RowPitch * mipTexelCount;
+			subresources.push_back(subresource);
+		}
+		_canopyMap = DuckingEngine::getInstance().GetRenderModuleWritable().createTexture(DK_DEBUG_NAME("CanopyMap"), mapTexelCount, mapTexelCount, subresources.data(), static_cast<uint8>(subresources.size()), DXGI_FORMAT_R16G16B16A16_UNORM, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, true, false);
+		if (_canopyMap == nullptr)
+			return false;
+
+		_canopyMapConstants._textureIndex = _canopyMap->getSRV();
+		_canopyMapConstants._originWorldX = originX;
+		_canopyMapConstants._originWorldZ = originZ;
+		_canopyMapConstants._worldSize = texelMeters * static_cast<float>(mapTexelCount);
+		_canopyMapConstants._baseWorldHeight = minimum.y;
+		_canopyMapConstants._worldHeightRange = heightRange;
+		_canopyMapConstants._maximumOpticalDepth = maximumOpticalDepth;
+		return true;
 	}
 
 	bool SceneObjectManager::loadStaticMeshModels(const char* path, DKVector<StaticMeshModelRef>& models)
@@ -317,6 +464,7 @@ namespace DK
 		DKVector<bool> surfaceTextures(gltfModel.textures.size(), false);
 		DKVector<bool> baseColorTextures(gltfModel.textures.size(), false);
 		DKVector<float> alphaCutoffs(gltfModel.textures.size(), 0.0f);
+		DKVector<float> alphaCoverages(gltfModel.textures.size(), 0.0f);
 		for (const tinygltf::Material& material : gltfModel.materials)
 		{
 			const int textureIndex = material.pbrMetallicRoughness.baseColorTexture.index;
@@ -381,6 +529,8 @@ namespace DK
 			textures[i] = createMippedTexture(renderModule, src, format, alphaCutoffs[i]);
 			if (textures[i] == nullptr)
 				return false;
+			if (alphaCutoffs[i] > 0.0f && src.component == 4)
+				alphaCoverages[i] = computeAlphaCoverage(src.image.data(), static_cast<uint32>(src.width) * src.height, alphaCutoffs[i], 1.0f);
 			linearTextures[i] = textures[i];
 			if (surfaceTextures[i] && format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB)
 			{
@@ -917,12 +1067,16 @@ namespace DK
 
 			DKVector<StaticMeshModel::SubMeshType> subMeshArr;
 			subMeshArr.reserve(static_cast<uint32_t>(mesh.primitives.size()));
+			DKHashMap<uint64, FoliageColumn> foliageColumnMap;
 			for (uint32_t primitiveIndex = 0; primitiveIndex < static_cast<uint32_t>(mesh.primitives.size()); ++primitiveIndex)
 			{
 				const tinygltf::Primitive& primitive = mesh.primitives[primitiveIndex];
 				CpuPrimitive<StaticMeshModel::SubMeshType::VertexType> cpuPrimitive;
 				if (ConvertPrimitive(gltfModel, primitive, meshIndex, primitiveIndex, cpuPrimitive) == false)
 					return false;
+				const int baseColorTextureIndex = gltfModel.materials[cpuPrimitive._materialIndex].pbrMetallicRoughness.baseColorTexture.index;
+				if (baseColorTextureIndex >= 0 && alphaCoverages[baseColorTextureIndex] > 0.0f)
+					appendFoliageColumns(cpuPrimitive._vertices, cpuPrimitive._indices, alphaCoverages[baseColorTextureIndex], foliageColumnMap);
 
 				//result.model.primitives.push_back();
 
@@ -949,7 +1103,11 @@ namespace DK
 				subMeshArr.push_back(DK::move(subMesh));
 			}
 
-			models.push_back(DK::makeRef<StaticMeshModel>(DK::move(subMeshArr)));
+			DKVector<FoliageColumn> foliageColumns;
+			foliageColumns.reserve(foliageColumnMap.size());
+			for (const DKHashMap<uint64, FoliageColumn>::value_type& entry : foliageColumnMap)
+				foliageColumns.push_back(entry.second);
+			models.push_back(DK::makeRef<StaticMeshModel>(DK::move(subMeshArr), DK::move(foliageColumns)));
 		}
 		DK_ASSERT_LOG(models.empty() == false, "glTF scene needs meshes: %s", path);
 		return models.empty() == false;

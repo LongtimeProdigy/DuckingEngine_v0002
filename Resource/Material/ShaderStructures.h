@@ -129,10 +129,26 @@ DK_SHADER_CBUFFER(ShadowCascadeConstantBuffer, b4)
 #if defined(__cplusplus) || defined(DK_SHADER_AMBIENT_OCCLUSION)
 #ifndef DK_SHARED_AMBIENT_OCCLUSION
 #define DK_SHARED_AMBIENT_OCCLUSION
+// 나무 배치에서 만든 수관 지도. R은 수직 광학 깊이, G와 B는 R을 곱한 수관 아래·위 높이이며 모두 0~1로 저장한다.
+struct CanopyMapConstants
+{
+    DK_SHADER_UINT _textureIndex DK_SHADER_DEFAULT(0);
+    float _originWorldX DK_SHADER_DEFAULT(0.0f);
+    float _originWorldZ DK_SHADER_DEFAULT(0.0f);
+    float _worldSize DK_SHADER_DEFAULT(1.0f);               // 정사각형 지도 한 변의 길이(m)
+    float _baseWorldHeight DK_SHADER_DEFAULT(0.0f);
+    float _worldHeightRange DK_SHADER_DEFAULT(0.0f);
+    float _maximumOpticalDepth DK_SHADER_DEFAULT(0.0f);     // R이 1일 때의 광학 깊이. 0이면 지도가 없다.
+    float _padding DK_SHADER_DEFAULT(0.0f);
+};
+
 DK_SHADER_CBUFFER(AmbientOcclusionConstantBuffer, b5)
 {
+    CanopyMapConstants _canopyMap;
+    DK_SHADER_UINT _canopyOcclusionEnabled DK_SHADER_DEFAULT(1u);
     float _ambientOcclusionRadius DK_SHADER_DEFAULT(1.2f);  // 주변 표면이 빛을 가리는 최대 거리(m)
     float _ambientOcclusionStrength DK_SHADER_DEFAULT(1.0f);
+    float _canopyScatteringStrength DK_SHADER_DEFAULT(1.0f); // 잎과 숲 바닥이 산란해 그늘을 채우는 빛의 배율
 };
 #endif
 #endif
@@ -613,8 +629,9 @@ struct GpuAssertRecord
     static_assert(offsetof(CloudConstantBuffer, _cloudSkyResolution) == 144);
     static_assert(offsetof(SceneConstantBuffer, _cameraWorldMatrix) == 32);
     static_assert(sizeof(AtmosphereAbsorptionLayer) == 32, "Match HLSL absorption layer");
-    static_assert(sizeof(AmbientOcclusionConstantBuffer) == 8);
-    static_assert(offsetof(AmbientOcclusionConstantBuffer, _ambientOcclusionStrength) == 4);
+    static_assert(sizeof(CanopyMapConstants) == 32);
+    static_assert(sizeof(AmbientOcclusionConstantBuffer) == 48);
+    static_assert(offsetof(AmbientOcclusionConstantBuffer, _canopyOcclusionEnabled) == 32);
     static_assert(sizeof(ShadowCascade) == 80, "Match HLSL cascade layout");
     static_assert(offsetof(ShadowCascade, _albedoIndex) == 64);
     static_assert(offsetof(ShadowCascade, _normalIndex) == 68);
