@@ -78,6 +78,9 @@ namespace DK
         }
         for (const StaticMeshInstanceBatch& batch : sceneObjectManager.getStaticMeshInstanceBatches())
         {
+            // 같은 배치를 두 상세도로 등록하므로 레이트레이싱에는 전체 상세도만 넣는다.
+            if (batch._minimumViewDistance > 0.0f)
+                continue;
             for (const StaticMeshInstance& instance : batch._instances)
             {
                 if (appendModel(batch._model, instance._worldMatrix) == false)

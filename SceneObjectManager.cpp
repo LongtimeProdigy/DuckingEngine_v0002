@@ -83,6 +83,10 @@ namespace DK
 		return publish(DK::move(object), _sceneObjectContainer);
 	}
 
+	static constexpr float kStaticMeshChunkMeters = 32.0f;
+	// 저해상도 모델은 인스턴스당 비용이 작으므로 묶음을 크게 잡아 드로우 수를 줄인다.
+	static constexpr float kLowDetailStaticMeshChunkMeters = 256.0f;
+
 	bool SceneObjectManager::loadStaticMeshPlacements(const char* path)
 	{
 		const ScopeString<DK_MAX_PATH> fullPath = GlobalPath::makeResourceFullPath(path);
@@ -106,6 +110,16 @@ namespace DK
 		for (const TiXmlElement* model = root->FirstChildElement("Model"); model != nullptr; model = model->NextSiblingElement("Model"))
 		{
 			const char* modelPath = model->Attribute("Path");
+			const char* lowDetailPath = model->Attribute("LowDetailPath");
+			// 이 거리부터는 LowDetailPath 모델로 바꿔 그리고, LowDetailPath가 없으면 그리지 않는다.
+			const bool hasMaximumViewDistance = model->Attribute("MaximumViewDistance") != nullptr;
+			float maximumViewDistance = FLT_MAX;
+			if ((lowDetailPath != nullptr && hasMaximumViewDistance == false) ||
+				(hasMaximumViewDistance && (model->QueryFloatAttribute("MaximumViewDistance", &maximumViewDistance) != TIXML_SUCCESS || std::isfinite(maximumViewDistance) == false || maximumViewDistance <= 0.0f)))
+			{
+				DK_ASSERT_LOG(false, "Static mesh MaximumViewDistance must be finite and positive, and LowDetailPath requires it: %s", fullPath.c_str());
+				return false;
+			}
 			DKVector<Transform> transforms;
 			for (const TiXmlElement* instance = model->FirstChildElement("Instance"); instance != nullptr; instance = instance->NextSiblingElement("Instance"))
 			{
@@ -128,7 +142,14 @@ namespace DK
 			}
 			const ScopeString<DK_MAX_PATH> modelFullPath = GlobalPath::makeResourceFullPath(modelPath);
 			DKVector<StaticMeshModelRef> models;
-			if (loadStaticMeshModels(modelFullPath.c_str(), models) == false || createStaticMeshInstances(models, transforms) == false)
+			if (loadStaticMeshModels(modelFullPath.c_str(), models) == false || createStaticMeshInstances(models, transforms, kStaticMeshChunkMeters, 0.0f, maximumViewDistance) == false)
+				return false;
+			if (lowDetailPath == nullptr)
+				continue;
+
+			const ScopeString<DK_MAX_PATH> lowDetailFullPath = GlobalPath::makeResourceFullPath(lowDetailPath);
+			DKVector<StaticMeshModelRef> lowDetailModels;
+			if (loadStaticMeshModels(lowDetailFullPath.c_str(), lowDetailModels) == false || createStaticMeshInstances(lowDetailModels, transforms, kLowDetailStaticMeshChunkMeters, maximumViewDistance, FLT_MAX) == false)
 				return false;
 		}
 		return true;
@@ -802,9 +823,8 @@ namespace DK
 		return models.empty() == false;
 	}
 
-	bool SceneObjectManager::createStaticMeshInstances(const DKVector<StaticMeshModelRef>& models, const DKVector<Transform>& transforms)
+	bool SceneObjectManager::createStaticMeshInstances(const DKVector<StaticMeshModelRef>& models, const DKVector<Transform>& transforms, const float chunkMeters, const float minimumViewDistance, const float maximumViewDistance)
 	{
-		constexpr float chunkMeters = 32.0f;
 		DKHashMap<uint64, DKVector<StaticMeshInstance>> chunkInstances;
 		for (const Transform& transform : transforms)
 		{
@@ -834,6 +854,8 @@ namespace DK
 
 			StaticMeshInstanceBatch batch;
 			batch._model = model;
+			batch._minimumViewDistance = minimumViewDistance;
+			batch._maximumViewDistance = maximumViewDistance;
 			DKVector<StaticMeshInstance> instances;
 			instances.reserve(transforms.size());
 			for (const DKHashMap<uint64, DKVector<StaticMeshInstance>>::value_type& entry : chunkInstances)

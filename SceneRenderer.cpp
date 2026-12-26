@@ -87,6 +87,30 @@ namespace DK
 		return true;
 	}
 
+	// 묶음 안에 주 카메라에서 [minimumViewDistance, maximumViewDistance) 거리에 있는 인스턴스가 있을 수 있는지 반환한다.
+	static bool intersectsViewDistanceRange(const StaticMeshInstanceChunk& chunk, const float3& viewPosition, const float minimumViewDistance, const float maximumViewDistance)
+	{
+		const float3 nearest(Math::clamp(viewPosition.x, chunk._minimum.x, chunk._maximum.x), Math::clamp(viewPosition.y, chunk._minimum.y, chunk._maximum.y), Math::clamp(viewPosition.z, chunk._minimum.z, chunk._maximum.z));
+		const float3 farthest(viewPosition.x < 0.5f * (chunk._minimum.x + chunk._maximum.x) ? chunk._maximum.x : chunk._minimum.x, viewPosition.y < 0.5f * (chunk._minimum.y + chunk._maximum.y) ? chunk._maximum.y : chunk._minimum.y, viewPosition.z < 0.5f * (chunk._minimum.z + chunk._maximum.z) ? chunk._maximum.z : chunk._minimum.z);
+		const float3 toNearest = nearest - viewPosition;
+		const float3 toFarthest = farthest - viewPosition;
+		return toNearest.length() < maximumViewDistance && toFarthest.length() >= minimumViewDistance;
+	}
+
+	// 묶음 아래의 지형 높이가 GPU에 올라와 있는지 반환한다. 지형이 없는 곳은 높이를 따를 필요가 없으므로 true다.
+	static bool isTerrainResident(const StaticMeshInstanceChunk& chunk, const TerrainStreamingConstants& streaming)
+	{
+		const int32 sampleX = static_cast<int32>(floorf((0.5f * (chunk._minimum.x + chunk._maximum.x) - streaming._terrainOriginWorldX) / streaming._terrainSampleWorldSpacing)) - streaming._terrainMinimumSampleX;
+		const int32 sampleZ = static_cast<int32>(floorf((0.5f * (chunk._minimum.z + chunk._maximum.z) - streaming._terrainOriginWorldZ) / streaming._terrainSampleWorldSpacing)) - streaming._terrainMinimumSampleZ;
+		if (sampleX < 0 || sampleZ < 0 || sampleX >= static_cast<int32>(streaming._terrainCellCountX) || sampleZ >= static_cast<int32>(streaming._terrainCellCountZ))
+			return true;
+
+		const uint32 sectionIndexX = static_cast<uint32>(sampleX) / streaming._terrainSectionCellCountPerSide;
+		const uint32 sectionIndexZ = static_cast<uint32>(sampleZ) / streaming._terrainSectionCellCountPerSide;
+		const TerrainSectionConstants& section = streaming._terrainSections[sectionIndexZ % TERRAIN_SECTION_SLOT_COUNT_PER_SIDE * TERRAIN_SECTION_SLOT_COUNT_PER_SIDE + sectionIndexX % TERRAIN_SECTION_SLOT_COUNT_PER_SIDE];
+		return section._terrainSectionResident != 0 && section._terrainSectionIndexX == sectionIndexX && section._terrainSectionIndexZ == sectionIndexZ;
+	}
+
 	// 지구 오존층 흡수 프리셋이다. 물리 상수이므로 하드코딩하며, Hillaire 2020과 같은 RGB 흡수 계수와 고도 25 km 피크·위아래 15 km 폭의 텐트 프로파일을 사용한다.
 	static AtmosphereAbsorptionLayer makeEarthOzoneLayer(const float densityReferenceRadius)
 	{
@@ -1963,6 +1987,12 @@ namespace DK
 					uint32 _firstInstance;
 					uint32 _instanceCount;
 				};
+				// 섀도 패스도 주 카메라 거리로 상세도를 골라야 화면의 나무와 그림자 모양이 일치한다.
+				const float3 lodViewPosition = Camera::gMainCamera->get_worldTransform().get_translation();
+				setRootConstantParameter("_lodViewPositionX", lodViewPosition.x);
+				setRootConstantParameter("_lodViewPositionY", lodViewPosition.y);
+				setRootConstantParameter("_lodViewPositionZ", lodViewPosition.z);
+				const TerrainStreamingConstants& terrainStreaming = DuckingEngine::getInstance().getSceneManagerWritable().getTerrainWritable()._streamingConstants;
 				DKVector<InstanceDrawRange> visibleRanges;
 				for (const StaticMeshInstanceBatch& batch : DuckingEngine::getInstance().GetSceneObjectManager().getStaticMeshInstanceBatches())
 				{
@@ -1971,7 +2001,8 @@ namespace DK
 					{
 						if (includeDebug)
 							++_staticMeshTotalChunkCount;
-						if (intersectsGeometryFrustum(chunk, frustumPlanes) == false)
+						// 지형이 올라오지 않은 곳의 나무는 허공에 떠 보이므로 그리지 않는다. 전체 맵 프록시가 생기면 필요 없다.
+						if (intersectsViewDistanceRange(chunk, lodViewPosition, batch._minimumViewDistance, batch._maximumViewDistance) == false || intersectsGeometryFrustum(chunk, frustumPlanes) == false || isTerrainResident(chunk, terrainStreaming) == false)
 							continue;
 						if (visibleRanges.empty() == false && visibleRanges.back()._firstInstance + visibleRanges.back()._instanceCount == chunk._firstInstance)
 							visibleRanges.back()._instanceCount += chunk._instanceCount;
@@ -1987,6 +2018,8 @@ namespace DK
 						continue;
 
 					setShaderResourceView("_staticMeshInstances", batch._staticMeshInstances);
+					setRootConstantParameter("_minimumViewDistance", batch._minimumViewDistance);
+					setRootConstantParameter("_maximumViewDistance", batch._maximumViewDistance);
 					for (const StaticMeshModel::SubMeshType& subMesh : batch._model->get_subMeshArr())
 					{
 						const Material* material = subMesh._material.get();

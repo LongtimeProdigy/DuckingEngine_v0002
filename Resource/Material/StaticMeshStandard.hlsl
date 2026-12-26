@@ -31,6 +31,11 @@ StructuredBuffer<StaticMeshInstance> _staticMeshInstances : register(t0);
 cbuffer StaticMeshInstanceConstants : register(b3)
 {
     uint _firstInstance;
+    float _lodViewPositionX;
+    float _lodViewPositionY;
+    float _lodViewPositionZ;
+    float _minimumViewDistance;
+    float _maximumViewDistance;
 }
 
 cbuffer StaticMeshStandard : register(b2)
@@ -72,7 +77,16 @@ VS_OUTPUT VSMain(StaticMeshVertex input)
 
 VS_OUTPUT VSMainInstanced(StaticMeshVertex input, uint instanceID : SV_InstanceID)
 {
-    return TransformStaticMeshVertex(input, _staticMeshInstances[_firstInstance + instanceID]._worldMatrix);
+    const float4x4 worldMatrix = _staticMeshInstances[_firstInstance + instanceID]._worldMatrix;
+    const float viewDistance = distance(worldMatrix._41_42_43, float3(_lodViewPositionX, _lodViewPositionY, _lodViewPositionZ));
+    if (viewDistance < _minimumViewDistance || viewDistance >= _maximumViewDistance)
+    {
+        // 이 상세도가 담당하지 않는 거리의 인스턴스는 클립 공간 밖의 한 점으로 모아 버린다.
+        VS_OUTPUT culled = (VS_OUTPUT)0;
+        culled.position = float4(0.0f, 0.0f, -1.0f, 1.0f);
+        return culled;
+    }
+    return TransformStaticMeshVertex(input, worldMatrix);
 }
 
 float3 sampleWorldNormal(VS_OUTPUT input)
