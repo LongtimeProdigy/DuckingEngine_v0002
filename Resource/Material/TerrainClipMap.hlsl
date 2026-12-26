@@ -20,6 +20,8 @@ cbuffer TerrainClipMap : register(b1)
     TextureParameter _soilSurfaceTexture;
     TextureParameter _rockDiffuseTexture;
     TextureParameter _rockSurfaceTexture;
+    TextureParameter _meadowDiffuseTexture;
+    TextureParameter _meadowSurfaceTexture;
     TextureParameter _groundCoverageTexture;
     float _groundColorNearDistance;
     float _groundColorFarDistance;
@@ -27,8 +29,7 @@ cbuffer TerrainClipMap : register(b1)
     float _groundCoverageOriginZ;
     float _groundCoverageWidth;
     float _groundCoverageDepth;
-    float _groundCoverageFadeMeters;
-    float _groundCoverageExteriorMeadow;
+    float _meadowMeanLuminance;
     float _alpineRockStartWorldHeight;
     float _alpineRockEndWorldHeight;
 }
@@ -214,56 +215,79 @@ float TerrainNoise(float2 position)
     return lerp(lerp(cornerValues.x, cornerValues.y, weight.x), lerp(cornerValues.z, cornerValues.w, weight.x), weight.y);
 }
 
+// 지면 피복 맵을 화면 미분에 맞는 밉에서 읽어 반환한다. 맵 밖은 가장자리 값을 이어 쓴다.
+float4 SampleGroundCoverage(float2 mapUV, float2 mapUVDx, float2 mapUVDy)
+{
+    Texture2D<float4> groundCoverageMap = getTexture(_groundCoverageTexture);
+    uint width, height;
+    groundCoverageMap.GetDimensions(width, height);
+    const float2 halfTexel = 0.5f / float2(width, height);
+    return groundCoverageMap.SampleGrad(bilinearRepeatSampler, clamp(mapUV, halfTexel, 1.0f - halfTexel), mapUVDx, mapUVDy);
+}
+
 GBufferOutput EvaluateTerrainMaterial(float3 worldPosition, float3 terrainNormal)
 {
     const float2 worldXZ = worldPosition.xz;
     const float2 dx = ddx(worldXZ);
     const float2 dy = ddy(worldXZ);
     const float macro = 0.68f * TerrainNoise(worldXZ / 52.0f + float2(9.7f, -3.4f)) + 0.32f * TerrainNoise(worldXZ / 13.0f);
+    const float regional = 0.62f * TerrainNoise(worldXZ / 410.0f + float2(-2.6f, 5.1f)) + 0.38f * TerrainNoise(worldXZ / 137.0f);
     const float inclination = 1.0f - terrainNormal.y;
     const float wetness = (1.0f - smoothstep(1.5f, 22.0f, worldPosition.y)) * (1.0f - smoothstep(0.03f, 0.18f, inclination));
     const float moss = lerp(0.12f, 0.88f, smoothstep(0.31f, 0.69f, macro)) * (1.0f - smoothstep(0.06f, 0.27f, inclination));
     const float mossWeight = saturate(moss + 0.22f * wetness);
     const float alpineRock = smoothstep(_alpineRockStartWorldHeight, _alpineRockEndWorldHeight, worldPosition.y);
-    const float rockWeight = max(alpineRock, smoothstep(0.10f, 0.33f, inclination + (macro - 0.5f) * 0.10f));
+
+    const float2 coverageSize = float2(_groundCoverageWidth, _groundCoverageDepth);
+    const bool hasCoverageBounds = all(coverageSize > 0.0f);
+    const float2 mapSize = hasCoverageBounds ? coverageSize : float2(_terrainCellCountX, _terrainCellCountZ) * _terrainSampleWorldSpacing;
+    const float2 mapOrigin = hasCoverageBounds ? float2(_groundCoverageOriginX, _groundCoverageOriginZ) : float2(_terrainOriginWorldX, _terrainOriginWorldZ) + float2(_terrainMinimumSampleX, _terrainMinimumSampleZ) * _terrainSampleWorldSpacing;
+    // R 초지, G 숲 바닥, B 마른 정도, A 바위 노출
+    const float4 groundCoverage = SampleGroundCoverage((worldXZ - mapOrigin) / mapSize, dx / mapSize, dy / mapSize);
+    const float rockWeight = max(max(alpineRock, groundCoverage.a * smoothstep(0.24f, 0.62f, groundCoverage.a + (macro - 0.5f) * 0.55f)), smoothstep(0.13f, 0.34f, inclination + (macro - 0.5f) * 0.14f));
 
     TerrainMaterialSample litter = SampleTerrainDetail(getTexture(_diffuseTexture), getTexture(_mossSurfaceTexture), worldXZ / 3.0f, dx / 3.0f, dy / 3.0f);
     litter._albedo *= float3(0.70f, 1.08f, 1.16f);
     const TerrainMaterialSample soil = SampleTerrainDetail(getTexture(_soilDiffuseTexture), getTexture(_soilSurfaceTexture), worldXZ / 2.1f, dx / 2.1f, dy / 2.1f);
     TerrainMaterialSample material = BlendTerrainMaterials(soil, litter, mossWeight);
-    if (rockWeight > 0.0f)
-    {
-        const TerrainMaterialSample rock = SampleTerrainDetail(getTexture(_rockDiffuseTexture), getTexture(_rockSurfaceTexture), worldXZ / 3.2f, dx / 3.2f, dy / 3.2f);
-        material = BlendTerrainMaterials(material, rock, rockWeight);
-    }
 
     const float distanceToGround = length(worldPosition - getViewPosition());
-    const float2 coverageSize = float2(_groundCoverageWidth, _groundCoverageDepth);
-    const bool hasCoverageBounds = all(coverageSize > 0.0f);
-    const float2 mapSize = hasCoverageBounds ? coverageSize : float2(_terrainCellCountX, _terrainCellCountZ) * _terrainSampleWorldSpacing;
-    const float2 mapOrigin = hasCoverageBounds ? float2(_groundCoverageOriginX, _groundCoverageOriginZ) : float2(_terrainOriginWorldX, _terrainOriginWorldZ) + float2(_terrainMinimumSampleX, _terrainMinimumSampleZ) * _terrainSampleWorldSpacing;
-    const float2 mapXZ = worldXZ - mapOrigin;
-    const float distanceOutside = length(mapXZ - clamp(mapXZ, 0.0f, mapSize));
-    const float coverageFade = 1.0f - smoothstep(0.0f, max(_groundCoverageFadeMeters, 1e-4f), distanceOutside);
-    const float groundCoverageFactor = (1.0f - alpineRock) * smoothstep(0.09f, 0.85f, worldPosition.y) * smoothstep(0.59f, 0.80f, terrainNormal.y);
-    if (groundCoverageFactor > 0.0f)
+    const float groundColorDistance = smoothstep(_groundColorNearDistance, _groundColorFarDistance, distanceToGround);
+    const float groundCoverageFactor = smoothstep(0.09f, 0.85f, worldPosition.y);
+    const float woodlandBlend = groundCoverageFactor * groundCoverage.g;
+    if (woodlandBlend > 0.0f)
     {
-        const float exteriorMeadow = _groundCoverageExteriorMeadow * lerp(0.58f, 1.0f, mossWeight);
-        float2 groundCoverage = float2(exteriorMeadow, 0.0f);
-        if (coverageFade > 0.0f)
-        {
-            const float2 authoredCoverage = SampleTerrainMap(_groundCoverageTexture, mapXZ / mapSize).rg;
-            groundCoverage = lerp(groundCoverage, authoredCoverage, coverageFade);
-        }
-        const float meadowBlend = groundCoverageFactor * groundCoverage.r;
-        const float groundColorDistance = smoothstep(_groundColorNearDistance, _groundColorFarDistance, distanceToGround);
-        const float detail = saturate(dot(material._albedo, float3(0.2126f, 0.7152f, 0.0722f)) / 0.22f);
-        const float3 meadowColor = lerp(float3(0.023f, 0.046f, 0.009f), float3(0.060f, 0.107f, 0.023f), 0.27f * macro + 0.59f * groundColorDistance);
-        const float woodlandBlend = groundCoverageFactor * groundCoverage.g;
-        const float3 forestFloorColor = float3(0.054f, 0.038f, 0.021f);
-        const float detailScale = lerp(0.69f, 1.22f, detail);
-        material._albedo = lerp(material._albedo, forestFloorColor * detailScale, woodlandBlend);
-        material._albedo = lerp(material._albedo, meadowColor * detailScale, meadowBlend);
+        // 가까이에서는 낙엽 바닥, 멀리서는 나무 사이로 보이는 수관 그늘의 색이다.
+        const float litterLuminance = dot(litter._albedo, float3(0.2126f, 0.7152f, 0.0722f));
+        TerrainMaterialSample forestFloor = litter;
+        forestFloor._albedo = lerp(litterLuminance.xxx, litter._albedo, 0.55f) * float3(0.46f, 0.36f, 0.30f);
+        forestFloor._albedo = lerp(forestFloor._albedo, float3(0.034f, 0.046f, 0.019f) * lerp(0.75f, 1.3f, macro), 0.8f * groundColorDistance);
+        material = BlendTerrainMaterials(material, forestFloor, woodlandBlend);
+    }
+    const float meadowBlend = groundCoverageFactor * groundCoverage.r;
+    if (meadowBlend > 0.0f)
+    {
+        TerrainMaterialSample meadow = SampleTerrainDetail(getTexture(_meadowDiffuseTexture), getTexture(_meadowSurfaceTexture), worldXZ / 2.6f, dx / 2.6f, dy / 2.6f);
+        // 풀 사진의 명암만 남기고, 색은 마른 정도에 따라 풀잎과 같은 색으로 맞춘다. 풀잎 밑동의 그늘 때문에 가까운 지면은 어둡다.
+        // 풀잎 무늬가 밉맵에서 평균색으로 사라지는 거리에서는 같은 사진을 크게 펼친 무늬가 풀 무더기의 얼룩을 대신한다.
+        const TerrainMaterialSample meadowClumps = SampleTerrainDetail(getTexture(_meadowDiffuseTexture), getTexture(_meadowSurfaceTexture), worldXZ / 37.0f, dx / 37.0f, dy / 37.0f);
+        const float2 meadowLuminance = float2(dot(meadow._albedo, float3(0.2126f, 0.7152f, 0.0722f)), dot(meadowClumps._albedo, float3(0.2126f, 0.7152f, 0.0722f))) / _meadowMeanLuminance;
+        const float meadowDetail = lerp(meadowLuminance.x, meadowLuminance.y, lerp(0.25f, 0.75f, groundColorDistance));
+        const float dryness = saturate(0.85f * groundCoverage.b + 0.35f * (macro - 0.5f) + 0.40f * (regional - 0.5f) + 0.25f * (meadowLuminance.y - 1.0f));
+        const float3 meadowColor = lerp(float3(0.040f, 0.066f, 0.018f), float3(0.105f, 0.098f, 0.042f), dryness);
+        // 풀밭은 풀잎이 빛을 사방으로 흩어 한 장의 풀 사진보다 훨씬 거칠다.
+        meadow._roughnessSquared = 0.92f * 0.92f;
+        meadow._albedo = meadowColor * lerp(0.45f, 1.0f, meadowDetail) * lerp(0.55f, 1.0f, groundColorDistance);
+        material = BlendTerrainMaterials(material, meadow, meadowBlend);
+    }
+    if (rockWeight > 0.0f)
+    {
+        TerrainMaterialSample rock = SampleTerrainDetail(getTexture(_rockDiffuseTexture), getTexture(_rockSurfaceTexture), worldXZ / 3.2f, dx / 3.2f, dy / 3.2f);
+        // 가까운 무늬가 밉맵에서 평균색으로 사라지는 거리에서도 암벽의 결이 보이도록 큰 무늬를 겹친다.
+        const TerrainMaterialSample largeRock = SampleTerrainDetail(getTexture(_rockDiffuseTexture), getTexture(_rockSurfaceTexture), worldXZ / 41.0f, dx / 41.0f, dy / 41.0f);
+        rock = BlendTerrainMaterials(rock, largeRock, lerp(0.35f, 0.75f, groundColorDistance));
+        rock._albedo *= lerp(0.55f, 0.95f, regional);
+        material = BlendTerrainMaterials(material, rock, rockWeight);
     }
 
     const float3 tangent = normalize(float3(terrainNormal.y, -terrainNormal.x, 0.0f));
