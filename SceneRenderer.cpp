@@ -2621,18 +2621,18 @@ namespace DK
 			}
 			endPipeline();
 
+			renderModule.resourceBarrierTransition(ocean._height[ocean._currentReadTextureIndex], D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
 			renderModule.resourceBarrierTransition(ocean._normal[ocean._currentReadTextureIndex], D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 
 			startPipeline("ComputeOceanNormal");
 			{
-				setRootConstantParameter("_sourceSRV", sourceTexture->getSRV());
+				setRootConstantParameter("_sourceSRV", ocean._height[ocean._currentReadTextureIndex]->getSRV());
 				setConstantBuffer("OceanParams", ocean._initialSpectrumConstantBuffer);
 				renderModule.dispatch(DK_OCEAN_FFT_SIZE, DK_OCEAN_FFT_SIZE, 1);
 			}
 			endPipeline();
 
 			renderModule.resourceBarrierTransition(ocean._normal[ocean._currentReadTextureIndex], D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-			renderModule.resourceBarrierTransition(ocean._height[ocean._currentReadTextureIndex], D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
 
 			startPipeline("RenderOcean");
 			{
