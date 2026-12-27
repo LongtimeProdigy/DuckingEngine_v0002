@@ -11,6 +11,9 @@
 			<Color Name="Material" Format="R16G16B16A16_FLOAT" SRV="True"/>
 			<Depth Format="D32_FLOAT_S8X24_UINT" SRV="True"/>
 		</RenderTarget>
+		<RenderTarget Name="AmbientOcclusion" Size="Window">
+			<Color Name="Color" Format="R16G16B16A16_FLOAT" SRV="True"/>
+		</RenderTarget>
 		<RenderTarget Name="Lighting" Size="Window">
 			<Color Name="Color" Format="R32G32B32A32_FLOAT" SRV="True"/>
 		</RenderTarget>
@@ -295,6 +298,14 @@
 			</LayoutInfo>
 			<VertexShader Entry="VSMain">Material/Bloom.hlsl</VertexShader>
 			<PixelShader Entry="PSVertical">Material/Bloom.hlsl</PixelShader>
+		</Pipeline>
+	</RenderPass>
+	<RenderPass Name="AmbientOcclusionRenderPass" Target="AmbientOcclusion" Load="Load">
+		<Pipeline Name="AmbientOcclusionPipeline" PrimitiveTopologyType="Triangle" DepthEnable="False" FillMode="Solid">
+			<RootConstant Buffer="AmbientOcclusionInputConstants"/>
+			<LayoutInfo><Element Type="float2">POSITION</Element></LayoutInfo>
+			<VertexShader Entry="VSMain">Material/AmbientOcclusion.hlsl</VertexShader>
+			<PixelShader Entry="PSMain">Material/AmbientOcclusion.hlsl</PixelShader>
 		</Pipeline>
 	</RenderPass>
 	<RenderPass Name="GBufferRenderPass" Target="Lighting" Load="Load">

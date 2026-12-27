@@ -3,16 +3,19 @@
 		<SubMesh Name="TerrainClipMap">
 			<Parameters>
 				<Parameter Name="_diffuseTexture" Type="Texture">Scenes/textures/forest_leaves_02_albedo.dds</Parameter>
-				<Parameter Name="_soilDiffuseTexture" Type="Texture">Scenes/textures/dirt_floor_albedo.dds</Parameter>
+				<Parameter Name="_soilDiffuseTexture" Type="Texture">Scenes/textures/forest_ground_04_albedo.dds</Parameter>
 				<Parameter Name="_mossSurfaceTexture" Type="Texture">Scenes/textures/forest_leaves_02_surface.dds</Parameter>
-				<Parameter Name="_soilSurfaceTexture" Type="Texture">Scenes/textures/dirt_floor_surface.dds</Parameter>
-				<Parameter Name="_rockDiffuseTexture" Type="Texture">Scenes/textures/forest_ground_04_albedo.dds</Parameter>
-				<Parameter Name="_rockSurfaceTexture" Type="Texture">Scenes/textures/forest_ground_04_surface.dds</Parameter>
-				<Parameter Name="_groundCoverageTexture" Type="Texture">Scenes/textures/forest_valley_ground_coverage.png</Parameter>
-				<Parameter Name="_groundCoverageWidth" Type="float">2047.0</Parameter>
-				<Parameter Name="_groundCoverageDepth" Type="float">2047.0</Parameter>
-				<Parameter Name="_groundCoverageFadeMeters" Type="float">96.0</Parameter>
-				<Parameter Name="_groundCoverageExteriorMeadow" Type="float">0.92</Parameter>
+				<Parameter Name="_soilSurfaceTexture" Type="Texture">Scenes/textures/forest_ground_04_surface.dds</Parameter>
+				<Parameter Name="_rockDiffuseTexture" Type="Texture">Scenes/textures/mountain_rock_albedo.dds</Parameter>
+				<Parameter Name="_rockSurfaceTexture" Type="Texture">Scenes/textures/mountain_rock_surface.dds</Parameter>
+				<Parameter Name="_meadowDiffuseTexture" Type="Texture">Scenes/FoliageTest/grass_004_albedo.dds</Parameter>
+				<Parameter Name="_meadowSurfaceTexture" Type="Texture">Scenes/FoliageTest/grass_004_surface.dds</Parameter>
+				<Parameter Name="_meadowMeanLuminance" Type="float">0.145</Parameter>
+				<Parameter Name="_groundCoverageTexture" Type="Texture">Scenes/textures/forest_valley_world_ground_coverage.png</Parameter>
+				<Parameter Name="_groundCoverageOriginX" Type="float">-4096.0</Parameter>
+				<Parameter Name="_groundCoverageOriginZ" Type="float">-4096.0</Parameter>
+				<Parameter Name="_groundCoverageWidth" Type="float">8192.0</Parameter>
+				<Parameter Name="_groundCoverageDepth" Type="float">8192.0</Parameter>
 			</Parameters>
 		</SubMesh>
 	</SubMeshArr>

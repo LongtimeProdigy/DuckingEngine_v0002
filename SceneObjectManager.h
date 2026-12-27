@@ -39,6 +39,11 @@ namespace DK
 		IBufferRef _staticMeshInstances;
 		DKVector<StaticMeshInstance> _instances;
 		DKVector<StaticMeshInstanceChunk> _chunks;
+		// 주 카메라에서 [_minimumViewDistance, _maximumViewDistance) 거리에 있는 인스턴스만 그린다.
+		float _minimumViewDistance = 0.0f;
+		float _maximumViewDistance = FLT_MAX;
+		// 평균 바람에서 뿌리로부터 10 m 높이가 밀려나는 거리(m). 0이면 바람에 움직이지 않는다.
+		float _windBendMeters = 0.0f;
 	};
 
 	class SceneObject;
@@ -48,6 +53,9 @@ namespace DK
 	public:
 		SceneObject* loadGLTF(const char* path);
 		bool loadStaticMeshPlacements(const char* path);
+		// 배치된 나무의 잎을 위에서 내려다본 지도로 모은다. 모든 배치를 읽은 뒤에 부른다.
+		bool createCanopyMap();
+		dk_inline const CanopyMapConstants& getCanopyMapConstants() const { return _canopyMapConstants; }
 
 		SceneObject* createStaticMeshSceneObject(const DKString& modelPath, const DKString& modelPropertyPath);
 		SceneObject* createCharacter(const char* appearancePath);
@@ -69,7 +77,7 @@ namespace DK
 		}
 	private:
 		bool loadStaticMeshModels(const char* path, DKVector<StaticMeshModelRef>& models);
-		bool createStaticMeshInstances(const DKVector<StaticMeshModelRef>& models, const DKVector<Transform>& transforms);
+		bool createStaticMeshInstances(const DKVector<StaticMeshModelRef>& models, const DKVector<Transform>& transforms, float chunkMeters, float minimumViewDistance, float maximumViewDistance, float windBendMeters);
 		SceneObject* publish(SceneObject&& object, DKVector<SceneObject>& objects);
 		const AppearanceDataRef loadCharacter_LoadAppearanceFile(const char* appearancePath);
 
@@ -78,5 +86,7 @@ namespace DK
 		DKVector<SceneObject> _sceneObjectContainer;
 		DKVector<SceneObject> _characterSceneObjectContainer;
 		DKVector<StaticMeshInstanceBatch> _staticMeshInstanceBatches;
+		ITextureRef _canopyMap;
+		CanopyMapConstants _canopyMapConstants;
 	};
 }

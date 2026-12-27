@@ -548,6 +548,8 @@ namespace DK
 			if (DuckingEngine::getInstance().GetSceneObjectManagerWritable().loadStaticMeshPlacements(placementPath) == false)
 				return false;
 		}
+		if (DuckingEngine::getInstance().GetSceneObjectManagerWritable().createCanopyMap() == false)
+			return false;
 		if (camera != nullptr)
 			Camera::gMainCamera->setLevelView(cameraPosition, cameraTarget - cameraPosition);
 		return true;

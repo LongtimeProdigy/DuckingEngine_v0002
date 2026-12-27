@@ -83,6 +83,10 @@ namespace DK
 		return publish(DK::move(object), _sceneObjectContainer);
 	}
 
+	static constexpr float kStaticMeshChunkMeters = 32.0f;
+	// 저해상도 모델은 인스턴스당 비용이 작으므로 묶음을 크게 잡아 드로우 수를 줄인다.
+	static constexpr float kLowDetailStaticMeshChunkMeters = 256.0f;
+
 	bool SceneObjectManager::loadStaticMeshPlacements(const char* path)
 	{
 		const ScopeString<DK_MAX_PATH> fullPath = GlobalPath::makeResourceFullPath(path);
@@ -106,20 +110,49 @@ namespace DK
 		for (const TiXmlElement* model = root->FirstChildElement("Model"); model != nullptr; model = model->NextSiblingElement("Model"))
 		{
 			const char* modelPath = model->Attribute("Path");
+			const char* mediumDetailPath = model->Attribute("MediumDetailPath");
+			const char* lowDetailPath = model->Attribute("LowDetailPath");
+			// 이 거리부터는 LowDetailPath 모델로 바꿔 그리고, LowDetailPath가 없으면 그리지 않는다.
+			const bool hasMaximumViewDistance = model->Attribute("MaximumViewDistance") != nullptr;
+			float maximumViewDistance = FLT_MAX;
+			if ((lowDetailPath != nullptr && hasMaximumViewDistance == false) ||
+				(hasMaximumViewDistance && (model->QueryFloatAttribute("MaximumViewDistance", &maximumViewDistance) != TIXML_SUCCESS || std::isfinite(maximumViewDistance) == false || maximumViewDistance <= 0.0f)))
+			{
+				DK_ASSERT_LOG(false, "Static mesh MaximumViewDistance must be finite and positive, and LowDetailPath requires it: %s", fullPath.c_str());
+				return false;
+			}
+			// 이 거리부터 maximumViewDistance까지는 MediumDetailPath 모델로 그린다.
+			float mediumDetailViewDistance = maximumViewDistance;
+			if (mediumDetailPath != nullptr &&
+				(hasMaximumViewDistance == false || model->QueryFloatAttribute("MediumDetailViewDistance", &mediumDetailViewDistance) != TIXML_SUCCESS || std::isfinite(mediumDetailViewDistance) == false || mediumDetailViewDistance <= 0.0f || mediumDetailViewDistance >= maximumViewDistance))
+			{
+				DK_ASSERT_LOG(false, "Static mesh MediumDetailPath requires 0 < MediumDetailViewDistance < MaximumViewDistance: %s", fullPath.c_str());
+				return false;
+			}
+			float windBendMeters = 0.0f;
+			if (model->Attribute("WindBendMeters") != nullptr && (model->QueryFloatAttribute("WindBendMeters", &windBendMeters) != TIXML_SUCCESS || std::isfinite(windBendMeters) == false || windBendMeters < 0.0f))
+			{
+				DK_ASSERT_LOG(false, "Static mesh WindBendMeters must be finite and non-negative: %s", fullPath.c_str());
+				return false;
+			}
 			DKVector<Transform> transforms;
 			for (const TiXmlElement* instance = model->FirstChildElement("Instance"); instance != nullptr; instance = instance->NextSiblingElement("Instance"))
 			{
 				float3 position;
 				float yaw = 0.0f;
+				// 경사면에 눕히는 회전이며 yaw보다 먼저 적용된다. 똑바로 선 인스턴스는 생략한다.
+				float pitch = 0.0f;
+				float roll = 0.0f;
 				float scale = 1.0f;
 				if (instance->QueryFloatAttribute("X", &position.x) != TIXML_SUCCESS || instance->QueryFloatAttribute("Y", &position.y) != TIXML_SUCCESS || instance->QueryFloatAttribute("Z", &position.z) != TIXML_SUCCESS ||
 				    instance->QueryFloatAttribute("Yaw", &yaw) != TIXML_SUCCESS || instance->QueryFloatAttribute("Scale", &scale) != TIXML_SUCCESS ||
+				    (instance->Attribute("Pitch") != nullptr && instance->QueryFloatAttribute("Pitch", &pitch) != TIXML_SUCCESS) || (instance->Attribute("Roll") != nullptr && instance->QueryFloatAttribute("Roll", &roll) != TIXML_SUCCESS) || std::isfinite(pitch) == false || std::isfinite(roll) == false ||
 				    std::isfinite(position.x) == false || std::isfinite(position.y) == false || std::isfinite(position.z) == false || std::isfinite(yaw) == false || std::isfinite(scale) == false || scale <= 0.0f)
 				{
 					DK_ASSERT_LOG(false, "Invalid static mesh instance transform: %s", fullPath.c_str());
 					return false;
 				}
-				transforms.emplace_back(position, Quaternion(0.0f, 0.0f, yaw), float3(scale, scale, scale));
+				transforms.emplace_back(position, Quaternion(roll, pitch, yaw), float3(scale, scale, scale));
 			}
 			if (modelPath == nullptr || transforms.empty())
 			{
@@ -128,9 +161,271 @@ namespace DK
 			}
 			const ScopeString<DK_MAX_PATH> modelFullPath = GlobalPath::makeResourceFullPath(modelPath);
 			DKVector<StaticMeshModelRef> models;
-			if (loadStaticMeshModels(modelFullPath.c_str(), models) == false || createStaticMeshInstances(models, transforms) == false)
+			if (loadStaticMeshModels(modelFullPath.c_str(), models) == false || createStaticMeshInstances(models, transforms, kStaticMeshChunkMeters, 0.0f, mediumDetailViewDistance, windBendMeters) == false)
+				return false;
+			if (mediumDetailPath != nullptr)
+			{
+				const ScopeString<DK_MAX_PATH> mediumDetailFullPath = GlobalPath::makeResourceFullPath(mediumDetailPath);
+				DKVector<StaticMeshModelRef> mediumDetailModels;
+				if (loadStaticMeshModels(mediumDetailFullPath.c_str(), mediumDetailModels) == false || createStaticMeshInstances(mediumDetailModels, transforms, kStaticMeshChunkMeters, mediumDetailViewDistance, maximumViewDistance, windBendMeters) == false)
+					return false;
+			}
+			if (lowDetailPath == nullptr)
+				continue;
+
+			const ScopeString<DK_MAX_PATH> lowDetailFullPath = GlobalPath::makeResourceFullPath(lowDetailPath);
+			DKVector<StaticMeshModelRef> lowDetailModels;
+			if (loadStaticMeshModels(lowDetailFullPath.c_str(), lowDetailModels) == false || createStaticMeshInstances(lowDetailModels, transforms, kLowDetailStaticMeshChunkMeters, maximumViewDistance, FLT_MAX, windBendMeters) == false)
 				return false;
 		}
+		return true;
+	}
+
+	// RGBA8 텍셀 중 알파에 alphaScale을 곱해 알파 테스트를 통과하는 비율(0~1)을 반환한다.
+	static float computeAlphaCoverage(const uint8* texels, const uint32 texelCount, const float alphaCutoff, const float alphaScale)
+	{
+		uint32 opaqueCount = 0;
+		for (uint32 index = 0; index < texelCount; ++index)
+			opaqueCount += static_cast<float>(texels[index * 4 + 3]) * alphaScale >= alphaCutoff * 255.0f ? 1 : 0;
+		return static_cast<float>(opaqueCount) / static_cast<float>(texelCount);
+	}
+
+	// 8비트 이미지의 전체 밉 체인을 만들어 텍스처를 생성한다. sRGB 색은 선형 공간에서 평균한다.
+	// 0보다 큰 alphaCutoff를 주면 먼 밉에서 잎이 얇아지거나 뭉치지 않도록, 알파 테스트를 통과하는 비율을 원본과 같게 맞춘다.
+	static ITextureRef createMippedTexture(RenderModule& renderModule, const tinygltf::Image& image, const DXGI_FORMAT format, const float alphaCutoff)
+	{
+		const uint32 channelCount = static_cast<uint32>(image.component);
+		const bool isColor = format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+		float linearValues[256];
+		for (uint32 value = 0; value < 256; ++value)
+		{
+			const float normalized = static_cast<float>(value) / 255.0f;
+			linearValues[value] = isColor ? powf(normalized, 2.2f) : normalized;
+		}
+
+		DKVector<DKVector<uint8>> mips(1);
+		mips[0].assign(image.image.begin(), image.image.end());
+		DKVector<D3D12_SUBRESOURCE_DATA> subresources;
+		uint32 width = static_cast<uint32>(image.width);
+		uint32 height = static_cast<uint32>(image.height);
+		const auto addSubresource = [&subresources, channelCount](const DKVector<uint8>& mip, const uint32 mipWidth, const uint32 mipHeight)
+		{
+			D3D12_SUBRESOURCE_DATA subresource = {};
+			subresource.pData = mip.data();
+			subresource.RowPitch = static_cast<LONG_PTR>(mipWidth) * channelCount;
+			subresource.SlicePitch = subresource.RowPitch * mipHeight;
+			subresources.push_back(subresource);
+		};
+		const bool keepsAlphaCoverage = channelCount == 4 && alphaCutoff > 0.0f;
+		const float alphaCoverage = keepsAlphaCoverage ? computeAlphaCoverage(mips[0].data(), width * height, alphaCutoff, 1.0f) : 0.0f;
+
+		addSubresource(mips[0], width, height);
+		while (width > 1 || height > 1)
+		{
+			const uint32 mipWidth = width > 1 ? width / 2 : 1;
+			const uint32 mipHeight = height > 1 ? height / 2 : 1;
+			const DKVector<uint8>& source = mips.back();
+			DKVector<uint8> mip(mipWidth * mipHeight * channelCount);
+			for (uint32 y = 0; y < mipHeight; ++y)
+			{
+				const uint32 sourceY[2] = { y * 2, y * 2 + 1 < height ? y * 2 + 1 : y * 2 };
+				for (uint32 x = 0; x < mipWidth; ++x)
+				{
+					const uint32 sourceX[2] = { x * 2, x * 2 + 1 < width ? x * 2 + 1 : x * 2 };
+					for (uint32 channel = 0; channel < channelCount; ++channel)
+					{
+						const bool isColorChannel = isColor && channel < 3;
+						float sum = 0.0f;
+						for (const uint32 texelY : sourceY)
+						{
+							for (const uint32 texelX : sourceX)
+							{
+								const uint8 value = source[(texelY * width + texelX) * channelCount + channel];
+								sum += isColorChannel ? linearValues[value] : static_cast<float>(value) / 255.0f;
+							}
+						}
+						const float average = sum * 0.25f;
+						mip[(y * mipWidth + x) * channelCount + channel] = static_cast<uint8>((isColorChannel ? powf(average, 1.0f / 2.2f) : average) * 255.0f + 0.5f);
+					}
+				}
+			}
+			width = mipWidth;
+			height = mipHeight;
+			mips.push_back(DK::move(mip));
+		}
+
+		width = static_cast<uint32>(image.width);
+		height = static_cast<uint32>(image.height);
+		for (uint32 mipIndex = 1; mipIndex < mips.size(); ++mipIndex)
+		{
+			DKVector<uint8>& mip = mips[mipIndex];
+			width = width > 1 ? width / 2 : 1;
+			height = height > 1 ? height / 2 : 1;
+			if (keepsAlphaCoverage)
+			{
+				float minimumScale = 0.0f;
+				float maximumScale = 4.0f;
+				for (uint32 iteration = 0; iteration < 10; ++iteration)
+				{
+					const float alphaScale = 0.5f * (minimumScale + maximumScale);
+					if (computeAlphaCoverage(mip.data(), width * height, alphaCutoff, alphaScale) > alphaCoverage)
+						maximumScale = alphaScale;
+					else
+						minimumScale = alphaScale;
+				}
+				for (uint32 index = 3; index < mip.size(); index += 4)
+				{
+					const float alpha = static_cast<float>(mip[index]) * maximumScale;
+					mip[index] = static_cast<uint8>(alpha < 255.0f ? alpha : 255.0f);
+				}
+			}
+			addSubresource(mip, width, height);
+		}
+		return renderModule.createTexture(DK_DEBUG_NAME(image.uri.c_str()), static_cast<uint32>(image.width), static_cast<uint32>(image.height), subresources.data(), static_cast<uint8>(subresources.size()), format, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, true, false);
+	}
+
+	// 알파 테스트로 그리는 잎 삼각형을 모델 공간의 XZ 격자에 모은다.
+	static void appendFoliageColumns(const DKVector<StaticMeshVertex>& vertices, const DKVector<uint32>& indices, const float alphaCoverage, DKHashMap<uint64, FoliageColumn>& columns)
+	{
+		constexpr float columnMeters = 2.0f;
+		for (uint32 index = 0; index + 2 < indices.size(); index += 3)
+		{
+			const float3& a = vertices[indices[index]]._position;
+			const float3& b = vertices[indices[index + 1]]._position;
+			const float3& c = vertices[indices[index + 2]]._position;
+			const float3 center = (a + b + c) * (1.0f / 3.0f);
+			const int32 columnX = static_cast<int32>(Math::floor(center.x / columnMeters));
+			const int32 columnZ = static_cast<int32>(Math::floor(center.z / columnMeters));
+			FoliageColumn& column = columns[(uint64(static_cast<uint32>(columnX)) << 32) | static_cast<uint32>(columnZ)];
+			column._x = (static_cast<float>(columnX) + 0.5f) * columnMeters;
+			column._z = (static_cast<float>(columnZ) + 0.5f) * columnMeters;
+			column._bottom = Math::min(column._bottom, center.y);
+			column._top = Math::max(column._top, center.y);
+			const float3 edgeB = b - a;
+			const float3 edgeC = c - a;
+			const float3 normal(edgeB.y * edgeC.z - edgeB.z * edgeC.y, edgeB.z * edgeC.x - edgeB.x * edgeC.z, edgeB.x * edgeC.y - edgeB.y * edgeC.x);
+			// 앞면만 그리는 삼각형이 임의의 방향을 볼 때 보이는 면적은 평균 1/4이다.
+			column._projectedLeafArea += 0.25f * 0.5f * normal.length() * alphaCoverage;
+		}
+	}
+
+	bool SceneObjectManager::createCanopyMap()
+	{
+		constexpr uint32 mapTexelCount = 2048;
+		// 한 칸에서 이보다 얇게 모인 잎은 풀이나 고사리로 보고 수관에서 뺀다.
+		constexpr float minimumCanopyThickness = 1.0f;
+		// 실제 잎은 가지마다 뭉쳐 있어 고르게 흩어진 잎보다 빛을 더 통과시킨다. 숲 여덟 지점에서 화면에 보이는 하늘 비율을 재어 맞춘 값이다.
+		constexpr float foliageClumpingFactor = 0.55f;
+
+		struct CanopySample
+		{
+			float _x;
+			float _z;
+			float _bottom;
+			float _top;
+			float _projectedLeafArea;
+		};
+		DKVector<CanopySample> samples;
+		float3 minimum(FLT_MAX, FLT_MAX, FLT_MAX);
+		float3 maximum(-FLT_MAX, -FLT_MAX, -FLT_MAX);
+		for (const StaticMeshInstanceBatch& batch : _staticMeshInstanceBatches)
+		{
+			// 같은 나무를 상세도마다 등록하므로 가장 가까운 상세도만 센다.
+			if (batch._minimumViewDistance > 0.0f)
+				continue;
+			for (const FoliageColumn& column : batch._model->get_foliageColumns())
+			{
+				if (column._top - column._bottom < minimumCanopyThickness)
+					continue;
+				for (const StaticMeshInstance& instance : batch._instances)
+				{
+					const float4 bottom = float4(column._x, column._bottom, column._z, 1.0f) * instance._worldMatrix;
+					const float4 top = float4(column._x, column._top, column._z, 1.0f) * instance._worldMatrix;
+					const float scale = (float3(top.x, top.y, top.z) - float3(bottom.x, bottom.y, bottom.z)).length() / (column._top - column._bottom);
+					const CanopySample sample = { bottom.x, bottom.z, bottom.y, top.y, column._projectedLeafArea * scale * scale };
+					samples.push_back(sample);
+					minimum = float3(Math::min(minimum.x, sample._x), Math::min(minimum.y, sample._bottom), Math::min(minimum.z, sample._z));
+					maximum = float3(Math::max(maximum.x, sample._x), Math::max(maximum.y, sample._top), Math::max(maximum.z, sample._z));
+				}
+			}
+		}
+		_canopyMap = nullptr;
+		_canopyMapConstants = CanopyMapConstants();
+		if (samples.empty())
+			return true;
+
+		// 가장자리 잎도 네 텍셀에 나눠 담을 수 있도록 한 텍셀씩 여유를 둔다.
+		const float texelMeters = Math::max(maximum.x - minimum.x, maximum.z - minimum.z) / static_cast<float>(mapTexelCount - 4);
+		const float originX = minimum.x - 2.0f * texelMeters;
+		const float originZ = minimum.z - 2.0f * texelMeters;
+		const float heightRange = maximum.y - minimum.y;
+		// x: 광학 깊이, y와 z: 광학 깊이를 곱한 수관 아래·위 높이(0~1)
+		DKVector<float3> texels(mapTexelCount * mapTexelCount, float3(0.0f, 0.0f, 0.0f));
+		for (const CanopySample& sample : samples)
+		{
+			const float texelX = (sample._x - originX) / texelMeters - 0.5f;
+			const float texelZ = (sample._z - originZ) / texelMeters - 0.5f;
+			const uint32 baseX = static_cast<uint32>(texelX);
+			const uint32 baseZ = static_cast<uint32>(texelZ);
+			const float opticalDepth = foliageClumpingFactor * sample._projectedLeafArea / (texelMeters * texelMeters);
+			for (uint32 corner = 0; corner < 4; ++corner)
+			{
+				const uint32 offsetX = corner & 1;
+				const uint32 offsetZ = corner >> 1;
+				const float blendX = texelX - static_cast<float>(baseX);
+				const float blendZ = texelZ - static_cast<float>(baseZ);
+				const float weightedDepth = opticalDepth * (offsetX == 0 ? 1.0f - blendX : blendX) * (offsetZ == 0 ? 1.0f - blendZ : blendZ);
+				texels[(baseZ + offsetZ) * mapTexelCount + baseX + offsetX] += float3(weightedDepth, weightedDepth * (sample._bottom - minimum.y) / heightRange, weightedDepth * (sample._top - minimum.y) / heightRange);
+			}
+		}
+		float maximumOpticalDepth = 0.0f;
+		for (const float3& texel : texels)
+			maximumOpticalDepth = Math::max(maximumOpticalDepth, texel.x);
+
+		DKVector<DKVector<uint16>> mips;
+		DKVector<D3D12_SUBRESOURCE_DATA> subresources;
+		for (uint32 mipTexelCount = mapTexelCount; mipTexelCount > 0; mipTexelCount /= 2)
+		{
+			if (mipTexelCount < mapTexelCount)
+			{
+				DKVector<float3> averaged(mipTexelCount * mipTexelCount);
+				for (uint32 z = 0; z < mipTexelCount; ++z)
+				{
+					for (uint32 x = 0; x < mipTexelCount; ++x)
+					{
+						const uint32 source = (z * 2 * mipTexelCount + x) * 2;
+						averaged[z * mipTexelCount + x] = (texels[source] + texels[source + 1] + texels[source + mipTexelCount * 2] + texels[source + mipTexelCount * 2 + 1]) * 0.25f;
+					}
+				}
+				texels = DK::move(averaged);
+			}
+			DKVector<uint16> mip(texels.size() * 4);
+			const float encodeScale = 65535.0f / maximumOpticalDepth;
+			for (uint32 index = 0; index < texels.size(); ++index)
+			{
+				mip[index * 4] = static_cast<uint16>(texels[index].x * encodeScale + 0.5f);
+				mip[index * 4 + 1] = static_cast<uint16>(texels[index].y * encodeScale + 0.5f);
+				mip[index * 4 + 2] = static_cast<uint16>(texels[index].z * encodeScale + 0.5f);
+				mip[index * 4 + 3] = 65535;
+			}
+			mips.push_back(DK::move(mip));
+			D3D12_SUBRESOURCE_DATA subresource = {};
+			subresource.pData = mips.back().data();
+			subresource.RowPitch = static_cast<LONG_PTR>(mipTexelCount) * 4 * sizeof(uint16);
+			subresource.SlicePitch = subresource.RowPitch * mipTexelCount;
+			subresources.push_back(subresource);
+		}
+		_canopyMap = DuckingEngine::getInstance().GetRenderModuleWritable().createTexture(DK_DEBUG_NAME("CanopyMap"), mapTexelCount, mapTexelCount, subresources.data(), static_cast<uint8>(subresources.size()), DXGI_FORMAT_R16G16B16A16_UNORM, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, true, false);
+		if (_canopyMap == nullptr)
+			return false;
+
+		_canopyMapConstants._textureIndex = _canopyMap->getSRV();
+		_canopyMapConstants._originWorldX = originX;
+		_canopyMapConstants._originWorldZ = originZ;
+		_canopyMapConstants._worldSize = texelMeters * static_cast<float>(mapTexelCount);
+		_canopyMapConstants._baseWorldHeight = minimum.y;
+		_canopyMapConstants._worldHeightRange = heightRange;
+		_canopyMapConstants._maximumOpticalDepth = maximumOpticalDepth;
 		return true;
 	}
 
@@ -168,11 +463,17 @@ namespace DK
 		DKVector<ITextureRef> linearTextures(gltfModel.textures.size());
 		DKVector<bool> surfaceTextures(gltfModel.textures.size(), false);
 		DKVector<bool> baseColorTextures(gltfModel.textures.size(), false);
+		DKVector<float> alphaCutoffs(gltfModel.textures.size(), 0.0f);
+		DKVector<float> alphaCoverages(gltfModel.textures.size(), 0.0f);
 		for (const tinygltf::Material& material : gltfModel.materials)
 		{
 			const int textureIndex = material.pbrMetallicRoughness.baseColorTexture.index;
 			if (textureIndex >= 0 && static_cast<size_t>(textureIndex) < baseColorTextures.size())
+			{
 				baseColorTextures[textureIndex] = true;
+				if (material.alphaMode == "MASK")
+					alphaCutoffs[textureIndex] = static_cast<float>(material.alphaCutoff);
+			}
 			for (const int index : { material.normalTexture.index, material.pbrMetallicRoughness.metallicRoughnessTexture.index, material.occlusionTexture.index })
 			{
 				if (index >= 0 && static_cast<size_t>(index) < surfaceTextures.size())
@@ -225,13 +526,15 @@ namespace DK
 			}
 			}
 
-			textures[i] = renderModule.createTexture(DK_DEBUG_NAME(src.uri.c_str()), src.width, src.height, src.image.data(), format, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, true, false);
+			textures[i] = createMippedTexture(renderModule, src, format, alphaCutoffs[i]);
 			if (textures[i] == nullptr)
 				return false;
+			if (alphaCutoffs[i] > 0.0f && src.component == 4)
+				alphaCoverages[i] = computeAlphaCoverage(src.image.data(), static_cast<uint32>(src.width) * src.height, alphaCutoffs[i], 1.0f);
 			linearTextures[i] = textures[i];
 			if (surfaceTextures[i] && format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB)
 			{
-				linearTextures[i] = renderModule.createTexture(DK_DEBUG_NAME(src.uri.c_str()), src.width, src.height, src.image.data(), DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, true, false);
+				linearTextures[i] = createMippedTexture(renderModule, src, DXGI_FORMAT_R8G8B8A8_UNORM, 0.0f);
 				if (linearTextures[i] == nullptr)
 					return false;
 			}
@@ -764,12 +1067,16 @@ namespace DK
 
 			DKVector<StaticMeshModel::SubMeshType> subMeshArr;
 			subMeshArr.reserve(static_cast<uint32_t>(mesh.primitives.size()));
+			DKHashMap<uint64, FoliageColumn> foliageColumnMap;
 			for (uint32_t primitiveIndex = 0; primitiveIndex < static_cast<uint32_t>(mesh.primitives.size()); ++primitiveIndex)
 			{
 				const tinygltf::Primitive& primitive = mesh.primitives[primitiveIndex];
 				CpuPrimitive<StaticMeshModel::SubMeshType::VertexType> cpuPrimitive;
 				if (ConvertPrimitive(gltfModel, primitive, meshIndex, primitiveIndex, cpuPrimitive) == false)
 					return false;
+				const int baseColorTextureIndex = gltfModel.materials[cpuPrimitive._materialIndex].pbrMetallicRoughness.baseColorTexture.index;
+				if (baseColorTextureIndex >= 0 && alphaCoverages[baseColorTextureIndex] > 0.0f)
+					appendFoliageColumns(cpuPrimitive._vertices, cpuPrimitive._indices, alphaCoverages[baseColorTextureIndex], foliageColumnMap);
 
 				//result.model.primitives.push_back();
 
@@ -796,15 +1103,18 @@ namespace DK
 				subMeshArr.push_back(DK::move(subMesh));
 			}
 
-			models.push_back(DK::makeRef<StaticMeshModel>(DK::move(subMeshArr)));
+			DKVector<FoliageColumn> foliageColumns;
+			foliageColumns.reserve(foliageColumnMap.size());
+			for (const DKHashMap<uint64, FoliageColumn>::value_type& entry : foliageColumnMap)
+				foliageColumns.push_back(entry.second);
+			models.push_back(DK::makeRef<StaticMeshModel>(DK::move(subMeshArr), DK::move(foliageColumns)));
 		}
 		DK_ASSERT_LOG(models.empty() == false, "glTF scene needs meshes: %s", path);
 		return models.empty() == false;
 	}
 
-	bool SceneObjectManager::createStaticMeshInstances(const DKVector<StaticMeshModelRef>& models, const DKVector<Transform>& transforms)
+	bool SceneObjectManager::createStaticMeshInstances(const DKVector<StaticMeshModelRef>& models, const DKVector<Transform>& transforms, const float chunkMeters, const float minimumViewDistance, const float maximumViewDistance, const float windBendMeters)
 	{
-		constexpr float chunkMeters = 32.0f;
 		DKHashMap<uint64, DKVector<StaticMeshInstance>> chunkInstances;
 		for (const Transform& transform : transforms)
 		{
@@ -834,6 +1144,9 @@ namespace DK
 
 			StaticMeshInstanceBatch batch;
 			batch._model = model;
+			batch._minimumViewDistance = minimumViewDistance;
+			batch._maximumViewDistance = maximumViewDistance;
+			batch._windBendMeters = windBendMeters;
 			DKVector<StaticMeshInstance> instances;
 			instances.reserve(transforms.size());
 			for (const DKHashMap<uint64, DKVector<StaticMeshInstance>>::value_type& entry : chunkInstances)

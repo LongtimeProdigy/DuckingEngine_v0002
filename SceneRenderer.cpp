@@ -68,6 +68,10 @@ namespace DK
             DK_ASSERT_LOG(std::isfinite(_sunColor[channel]) && _sunColor[channel] >= 0.0f, "Invalid _sunColor[%u]=%g", channel, _sunColor[channel]);
             DK_ASSERT_LOG(std::isfinite(_planetCentre[channel]), "Invalid _planetCentre[%u]=%g", channel, _planetCentre[channel]);
         }
+        DK_ASSERT_LOG(std::isfinite(_fogExtinction) && _fogExtinction >= 0.0f, "Invalid _fogExtinction=%g", _fogExtinction);
+        DK_ASSERT_LOG(std::isfinite(_fogBaseWorldHeight), "Invalid _fogBaseWorldHeight=%g", _fogBaseWorldHeight);
+        DK_ASSERT_LOG(std::isfinite(_fogFalloffHeight) && _fogFalloffHeight > 0.0f, "Invalid _fogFalloffHeight=%g", _fogFalloffHeight);
+        DK_ASSERT_LOG(_fogAnisotropy >= 0.0f && _fogAnisotropy < 1.0f, "Invalid _fogAnisotropy=%g", _fogAnisotropy);
         DK_ASSERT_LOG(_surfaceBounceSamples <= SURFACE_BOUNCE_MAX_SAMPLES, "Invalid _surfaceBounceSamples=%u, maximum=%u", _surfaceBounceSamples, SURFACE_BOUNCE_MAX_SAMPLES);
         for (uint32 index = 0; index < DK_COUNT_OF(_absorptionLayers); ++index)
             _absorptionLayers[index].validate(index);
@@ -85,6 +89,30 @@ namespace DK
 				return false;
 		}
 		return true;
+	}
+
+	// 묶음 안에 주 카메라에서 [minimumViewDistance, maximumViewDistance) 거리에 있는 인스턴스가 있을 수 있는지 반환한다.
+	static bool intersectsViewDistanceRange(const StaticMeshInstanceChunk& chunk, const float3& viewPosition, const float minimumViewDistance, const float maximumViewDistance)
+	{
+		const float3 nearest(Math::clamp(viewPosition.x, chunk._minimum.x, chunk._maximum.x), Math::clamp(viewPosition.y, chunk._minimum.y, chunk._maximum.y), Math::clamp(viewPosition.z, chunk._minimum.z, chunk._maximum.z));
+		const float3 farthest(viewPosition.x < 0.5f * (chunk._minimum.x + chunk._maximum.x) ? chunk._maximum.x : chunk._minimum.x, viewPosition.y < 0.5f * (chunk._minimum.y + chunk._maximum.y) ? chunk._maximum.y : chunk._minimum.y, viewPosition.z < 0.5f * (chunk._minimum.z + chunk._maximum.z) ? chunk._maximum.z : chunk._minimum.z);
+		const float3 toNearest = nearest - viewPosition;
+		const float3 toFarthest = farthest - viewPosition;
+		return toNearest.length() < maximumViewDistance && toFarthest.length() >= minimumViewDistance;
+	}
+
+	// 묶음 아래의 지형 높이가 GPU에 올라와 있는지 반환한다. 지형이 없는 곳은 높이를 따를 필요가 없으므로 true다.
+	static bool isTerrainResident(const StaticMeshInstanceChunk& chunk, const TerrainStreamingConstants& streaming)
+	{
+		const int32 sampleX = static_cast<int32>(floorf((0.5f * (chunk._minimum.x + chunk._maximum.x) - streaming._terrainOriginWorldX) / streaming._terrainSampleWorldSpacing)) - streaming._terrainMinimumSampleX;
+		const int32 sampleZ = static_cast<int32>(floorf((0.5f * (chunk._minimum.z + chunk._maximum.z) - streaming._terrainOriginWorldZ) / streaming._terrainSampleWorldSpacing)) - streaming._terrainMinimumSampleZ;
+		if (sampleX < 0 || sampleZ < 0 || sampleX >= static_cast<int32>(streaming._terrainCellCountX) || sampleZ >= static_cast<int32>(streaming._terrainCellCountZ))
+			return true;
+
+		const uint32 sectionIndexX = static_cast<uint32>(sampleX) / streaming._terrainSectionCellCountPerSide;
+		const uint32 sectionIndexZ = static_cast<uint32>(sampleZ) / streaming._terrainSectionCellCountPerSide;
+		const TerrainSectionConstants& section = streaming._terrainSections[sectionIndexZ % TERRAIN_SECTION_SLOT_COUNT_PER_SIDE * TERRAIN_SECTION_SLOT_COUNT_PER_SIDE + sectionIndexX % TERRAIN_SECTION_SLOT_COUNT_PER_SIDE];
+		return section._terrainSectionResident != 0 && section._terrainSectionIndexX == sectionIndexX && section._terrainSectionIndexZ == sectionIndexZ;
 	}
 
 	// 지구 오존층 흡수 프리셋이다. 물리 상수이므로 하드코딩하며, Hillaire 2020과 같은 RGB 흡수 계수와 고도 25 km 피크·위아래 15 km 폭의 텐트 프로파일을 사용한다.
@@ -135,6 +163,7 @@ namespace DK
 		_skyLightingPass = renderModule.findRenderPass("AtmosphereSkyLightingPass");
 		_oceanPass = renderModule.findRenderPass("OceanRenderPass");
 		_gbufferResolvePass = renderModule.findRenderPass("GBufferRenderPass");
+		_ambientOcclusionPass = renderModule.findRenderPass("AmbientOcclusionRenderPass");
 		_atmospherePass = renderModule.findRenderPass("AtmosphereRenderPass");
 		_bloomHorizontalPass = renderModule.findRenderPass("BloomHorizontalRenderPass");
 		_bloomVerticalPass = renderModule.findRenderPass("BloomVerticalRenderPass");
@@ -154,7 +183,7 @@ namespace DK
 
 		if (_cloudNoisePass == nullptr || _cloudShadowPass == nullptr || _cloudSkyPass == nullptr || _transmittancePass == nullptr || _multipleScatteringPass == nullptr ||
 			_surfaceBouncePass == nullptr || _skyLightingPass == nullptr || _oceanPass == nullptr ||
-			_gbufferResolvePass == nullptr || _atmospherePass == nullptr || _bloomHorizontalPass == nullptr ||
+			_ambientOcclusionPass == nullptr || _gbufferResolvePass == nullptr || _atmospherePass == nullptr || _bloomHorizontalPass == nullptr ||
 			_bloomVerticalPass == nullptr || _finalOutputPass == nullptr || _mainGeometryPass == nullptr ||
 			_mainGeometryClearPass == nullptr)
 			return false;
@@ -195,7 +224,7 @@ namespace DK
 				return false;
 		}
 
-		const RenderPass* postProcess[] = { _gbufferResolvePass, _atmospherePass, _bloomHorizontalPass, _bloomVerticalPass };
+		const RenderPass* postProcess[] = { _ambientOcclusionPass, _gbufferResolvePass, _atmospherePass, _bloomHorizontalPass, _bloomVerticalPass };
 		for (const RenderPass* pass : postProcess)
 		{
 			const RenderTarget* target = pass->_binding._target;
@@ -830,6 +859,10 @@ namespace DK
         if (_surfaceBounce == nullptr)
 			return false;
 
+		_ambientOcclusionConstantBuffer = renderModule.createConstantBuffer(sizeof(AmbientOcclusionConstantBuffer), DK_DEBUG_NAME(L"AmbientOcclusionConstantBuffer"));
+		if (_ambientOcclusionConstantBuffer == nullptr)
+			return false;
+
 		_shadowCascadeConstantBuffer = renderModule.createConstantBuffer(sizeof(ShadowCascadeConstantBuffer), DK_DEBUG_NAME(L"ShadowCascadeConstantBuffer"));
 		if (_shadowCascadeConstantBuffer == nullptr)
 			return false;
@@ -930,6 +963,12 @@ namespace DK
 			const float3 lightDirection(0, -Math::sin(sunAngle), -Math::cos(sunAngle));
 			const bool shadowCascadesEnabled = _renderLocalScene && (_shadowCascadeConstantBufferData._shadowStrength > 0.0f || atmosphere._surfaceBounceStrength > 0.0f);
 			prepareShadowCascades(cameraPosition, lightDirection, shadowCascadesEnabled);
+
+			_ambientOcclusionConstantBufferData._canopyMap = DuckingEngine::getInstance().GetSceneObjectManager().getCanopyMapConstants();
+			AmbientOcclusionConstantBuffer ambientOcclusion = _ambientOcclusionConstantBufferData;
+			if (_renderLocalScene == false || ambientOcclusion._canopyMap._maximumOpticalDepth <= 0.0f)
+				ambientOcclusion._canopyOcclusionEnabled = 0u;
+			_ambientOcclusionConstantBuffer->upload(&ambientOcclusion);
 		}
 
 		{
@@ -1475,6 +1514,10 @@ namespace DK
 #endif
 						}
 						InspectorProperty("Foliage transmission", [&] { ImGui::Checkbox("##value", &_foliageTransmissionEnabled); });
+						InspectorProperty("Canopy sky occlusion", [&] { ImGui::CheckboxFlags("##value", &_ambientOcclusionConstantBufferData._canopyOcclusionEnabled, 1u); });
+						InspectorProperty("Canopy scattered light", [&] { ImGui::SliderFloat("##value", &_ambientOcclusionConstantBufferData._canopyScatteringStrength, 0.0f, 4.0f, "%.2f"); });
+						InspectorProperty("Ambient occlusion radius (m)", [&] { ImGui::SliderFloat("##value", &_ambientOcclusionConstantBufferData._ambientOcclusionRadius, 0.1f, 4.0f, "%.1f"); });
+						InspectorProperty("Ambient occlusion strength", [&] { ImGui::SliderFloat("##value", &_ambientOcclusionConstantBufferData._ambientOcclusionStrength, 0.0f, 1.0f, "%.2f"); });
 						if (ImGui::CollapsingHeader("Scattering"))
 						{
 							InspectorProperty("Rayleigh height", [&] { ImGui::InputFloat("##value", &atmosphere._rayleighHeight, 0, 0, "%.6f"); });
@@ -1589,6 +1632,11 @@ namespace DK
 					{
 						ImGui::SeparatorText("Tone mapping");
 						InspectorProperty("Exposure compensation (EV)", [&] { ImGui::DragFloat("##value", &atmosphere._exposureEV, 0.1f, -16.0f, 16.0f, "%.1f"); });
+						ImGui::SeparatorText("Ground fog");
+						InspectorProperty("Extinction at base (1/m)", [&] { ImGui::DragFloat("##value", &atmosphere._fogExtinction, 0.0001f, 0.0f, 0.1f, "%.4f"); });
+						InspectorProperty("Base height (m)", [&] { ImGui::DragFloat("##value", &atmosphere._fogBaseWorldHeight, 1.0f, 0.0f, 0.0f, "%.0f"); });
+						InspectorProperty("Falloff height (m)", [&] { ImGui::DragFloat("##value", &atmosphere._fogFalloffHeight, 1.0f, 1.0f, 2000.0f, "%.0f"); });
+						InspectorProperty("Scattering anisotropy", [&] { ImGui::SliderFloat("##value", &atmosphere._fogAnisotropy, 0.0f, 0.95f, "%.2f"); });
 						ImGui::SeparatorText("Bloom");
 						InspectorProperty("Intensity", [&] { ImGui::SliderFloat("##value", &atmosphere._bloomStrength, 0.0f, 1.0f, "%.2f"); });
 						InspectorProperty("Radius (px)", [&] { ImGui::DragFloat("##value", &atmosphere._bloomRadius, 1.0f, 1.0f, 32.0f, "%.0f"); });
@@ -1963,6 +2011,12 @@ namespace DK
 					uint32 _firstInstance;
 					uint32 _instanceCount;
 				};
+				// 섀도 패스도 주 카메라 거리로 상세도를 골라야 화면의 나무와 그림자 모양이 일치한다.
+				const float3 lodViewPosition = Camera::gMainCamera->get_worldTransform().get_translation();
+				setRootConstantParameter("_lodViewPositionX", lodViewPosition.x);
+				setRootConstantParameter("_lodViewPositionY", lodViewPosition.y);
+				setRootConstantParameter("_lodViewPositionZ", lodViewPosition.z);
+				const TerrainStreamingConstants& terrainStreaming = DuckingEngine::getInstance().getSceneManagerWritable().getTerrainWritable()._streamingConstants;
 				DKVector<InstanceDrawRange> visibleRanges;
 				for (const StaticMeshInstanceBatch& batch : DuckingEngine::getInstance().GetSceneObjectManager().getStaticMeshInstanceBatches())
 				{
@@ -1971,7 +2025,8 @@ namespace DK
 					{
 						if (includeDebug)
 							++_staticMeshTotalChunkCount;
-						if (intersectsGeometryFrustum(chunk, frustumPlanes) == false)
+						// 지형이 올라오지 않은 곳의 나무는 허공에 떠 보이므로 그리지 않는다. 전체 맵 프록시가 생기면 필요 없다.
+						if (intersectsViewDistanceRange(chunk, lodViewPosition, batch._minimumViewDistance, batch._maximumViewDistance) == false || intersectsGeometryFrustum(chunk, frustumPlanes) == false || isTerrainResident(chunk, terrainStreaming) == false)
 							continue;
 						if (visibleRanges.empty() == false && visibleRanges.back()._firstInstance + visibleRanges.back()._instanceCount == chunk._firstInstance)
 							visibleRanges.back()._instanceCount += chunk._instanceCount;
@@ -1987,6 +2042,9 @@ namespace DK
 						continue;
 
 					setShaderResourceView("_staticMeshInstances", batch._staticMeshInstances);
+					setRootConstantParameter("_minimumViewDistance", batch._minimumViewDistance);
+					setRootConstantParameter("_maximumViewDistance", batch._maximumViewDistance);
+					setRootConstantParameter("_windBendMeters", batch._windBendMeters);
 					for (const StaticMeshModel::SubMeshType& subMesh : batch._model->get_subMeshArr())
 					{
 						const Material* material = subMesh._material.get();
@@ -2601,6 +2659,7 @@ namespace DK
         //if (!raytraced)
 		const RenderPassTargets& gbuffer = _mainGeometryPass->_binding._target->_targets;
 		const ITextureRef& lighting = _gbufferResolvePass->_binding._target->_targets._colors[0]._texture;
+		const ITextureRef& ambientOcclusion = _ambientOcclusionPass->_binding._target->_targets._colors[0]._texture;
 		const ITextureRef& atmosphere = _atmospherePass->_binding._target->_targets._colors[0]._texture;
 		const ITextureRef& horizontal = _bloomHorizontalPass->_binding._target->_targets._colors[0]._texture;
 		const ITextureRef& vertical = _bloomVerticalPass->_binding._target->_targets._colors[0]._texture;
@@ -2729,14 +2788,34 @@ namespace DK
 			drawGrass(renderModule);
 		renderModule.finishRenderPass();
 
+		// 조명 단계에서 쓸 화면 공간 차폐를 GBuffer의 깊이와 법선으로 구한다.
+		startRenderPass(renderModule, *_ambientOcclusionPass);
+		{
+			startPipeline("AmbientOcclusionPipeline");
+			{
+				for (uint32 i = 0; i < gbuffer._colorCount; ++i)
+					renderModule.resourceBarrierTransition(gbuffer._colors[i]._texture->getTextureBuffer(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+				renderModule.resourceBarrierTransition(gbuffer._depth._texture->getTextureBuffer(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+				setRootConstantParameter("_normalRoughnessIndex", gbuffer._colors[1]._texture->getSRV());
+				setRootConstantParameter("_depthIndex", gbuffer._depth._texture->getSRV());
+				setConstantBuffer("SceneConstantBuffer", _sceneConstantBuffer);
+				setConstantBuffer("AmbientOcclusionConstantBuffer", _ambientOcclusionConstantBuffer);
+				SceneManager::PostProcess& postProcess = DuckingEngine::getInstance().getSceneManagerWritable().getPostProcessWritable();
+				renderModule.setVertexBuffers(0, 1, postProcess._mesh._vertexBufferView.get());
+				renderModule.setIndexBuffer(postProcess._mesh._indexBufferView.get());
+				renderModule.drawIndexedInstanced(static_cast<UINT>(postProcess._mesh._indexCount), 1, 0, 0, 0);
+			}
+			endPipeline();
+		}
+		endRenderPass();
+
 		// Resolve material attributes to HDR radiance before atmosphere and bloom.
         startRenderPass(renderModule, *_gbufferResolvePass);
 		{
 			startPipeline("GBufferPipeline");
 			{
-				for (uint32 i = 0; i < gbuffer._colorCount; ++i)
-					renderModule.resourceBarrierTransition(gbuffer._colors[i]._texture->getTextureBuffer(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-				renderModule.resourceBarrierTransition(gbuffer._depth._texture->getTextureBuffer(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+				renderModule.resourceBarrierTransition(ambientOcclusion->getTextureBuffer(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+				setRootConstantParameter("_ambientOcclusionIndex", ambientOcclusion->getSRV());
 				setRootConstantParameter("_baseColorIndex", gbuffer._colors[0]._texture->getSRV());
 				setRootConstantParameter("_normalRoughnessIndex", gbuffer._colors[1]._texture->getSRV());
 				setRootConstantParameter("_materialIndex", gbuffer._colors[2]._texture->getSRV());
@@ -2747,6 +2826,7 @@ namespace DK
 				setConstantBuffer("AtmosphereConstantBuffer", _atmosphereConstantBuffer);
 				setConstantBuffer("ShadowCascadeConstantBuffer", _shadowCascadeConstantBuffer);
 				setConstantBuffer("CloudConstantBuffer", _cloudConstantBuffer);
+				setConstantBuffer("AmbientOcclusionConstantBuffer", _ambientOcclusionConstantBuffer);
 				SceneManager::PostProcess& postProcess = DuckingEngine::getInstance().getSceneManagerWritable().getPostProcessWritable();
 				renderModule.setVertexBuffers(0, 1, postProcess._mesh._vertexBufferView.get());
 				renderModule.setIndexBuffer(postProcess._mesh._indexBufferView.get());
@@ -2779,6 +2859,7 @@ namespace DK
 				setConstantBuffer("AtmosphereConstantBuffer", _atmosphereConstantBuffer);
 				setConstantBuffer("ShadowCascadeConstantBuffer", _shadowCascadeConstantBuffer);
 				setConstantBuffer("CloudConstantBuffer", _cloudConstantBuffer);
+				setConstantBuffer("AmbientOcclusionConstantBuffer", _ambientOcclusionConstantBuffer);
 
 				renderModule.setVertexBuffers(0, 1, postProcess._mesh._vertexBufferView.get());
 				renderModule.setIndexBuffer(postProcess._mesh._indexBufferView.get());

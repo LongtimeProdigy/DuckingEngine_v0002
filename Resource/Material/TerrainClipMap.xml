@@ -7,6 +7,8 @@
 	<Parameter Name="_soilSurfaceTexture" Type="Texture">Texture\0x00000000.png</Parameter>
 	<Parameter Name="_rockDiffuseTexture" Type="Texture">Texture\0x00000000.png</Parameter>
 	<Parameter Name="_rockSurfaceTexture" Type="Texture">Texture\0x00000000.png</Parameter>
+	<Parameter Name="_meadowDiffuseTexture" Type="Texture">Texture\0x00000000.png</Parameter>
+	<Parameter Name="_meadowSurfaceTexture" Type="Texture">Texture\0x00000000.png</Parameter>
 	<Parameter Name="_groundCoverageTexture" Type="Texture">Texture\0x00000000.png</Parameter>
 	<Parameter Name="_groundColorNearDistance" Type="float">22.0</Parameter>
 	<Parameter Name="_groundColorFarDistance" Type="float">140.0</Parameter>
@@ -14,8 +16,7 @@
 	<Parameter Name="_groundCoverageOriginZ" Type="float">0.0</Parameter>
 	<Parameter Name="_groundCoverageWidth" Type="float">0.0</Parameter>
 	<Parameter Name="_groundCoverageDepth" Type="float">0.0</Parameter>
-	<Parameter Name="_groundCoverageFadeMeters" Type="float">0.0</Parameter>
-	<Parameter Name="_groundCoverageExteriorMeadow" Type="float">0.0</Parameter>
+	<Parameter Name="_meadowMeanLuminance" Type="float">1.0</Parameter>
 	<Parameter Name="_alpineRockStartWorldHeight" Type="float">180.0</Parameter>
 	<Parameter Name="_alpineRockEndWorldHeight" Type="float">350.0</Parameter>
 </Material>

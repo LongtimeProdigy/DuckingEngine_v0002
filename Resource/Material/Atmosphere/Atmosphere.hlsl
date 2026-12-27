@@ -2,6 +2,7 @@
 #define __DEFINE_ATMOSPHERE_HLSL__
 
 #include "Atmosphere/AtmosphereIntegration.hlsl"
+#include "Atmosphere/AtmosphereGroundFog.hlsl"
 
 cbuffer AtmosphereInputConstants : register(b2)
 {
@@ -79,7 +80,7 @@ float4 PSMain(VS_OUTPUT input) : SV_TARGET
         const float2 skyUV = clampCloudSkyUV(input.uv);
         const float3 skyTransmittance = getTexture(_cloudSkyTransmittanceIndex).SampleLevel(bilinearRepeatSampler, skyUV, 0.0f).rgb;
         const float3 skyRadiance = getTexture(_cloudSkyRadianceIndex).SampleLevel(bilinearRepeatSampler, skyUV, 0.0f).rgb;
-        return float4(backgroundRadiance * skyTransmittance + skyRadiance, 1.0f);
+        return float4(composeGroundFog(backgroundRadiance * skyTransmittance + skyRadiance, rayDir, GROUND_FOG_MAXIMUM_DISTANCE, input.position.xy), 1.0f);
     }
 
     const float atmosphereEnd = destToAtmosphere + lengthAtmosphere;
@@ -94,6 +95,6 @@ float4 PSMain(VS_OUTPUT input) : SV_TARGET
     float cloudDistance;    // 시간 누적을 하지 않는 경로라 쓰지 않는다.
     const AtmosphereSegment atmosphere = calculateAtmosphereWithClouds(atmosphereRay, integrationLength, cloudStepJitter, cloudDistance);
     const float3 composedHDR = backgroundRadiance * atmosphere.transmittance + atmosphere.inScattering;
-    return float4(composedHDR, 1.0f);
+    return float4(composeGroundFog(composedHDR, rayDir, hasGeometry ? linearDepthDistance : GROUND_FOG_MAXIMUM_DISTANCE, input.position.xy), 1.0f);
 }
 #endif

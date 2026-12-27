@@ -161,10 +161,12 @@ GrassVertex VSMain(uint vertexID : SV_VertexID, uint instanceID : SV_InstanceID)
 
     const float dry = saturate(profile.dryness * placement.g + 0.28f * (GrassRandom(bladeSeed >> 11) - 0.5f)
                              + 0.14f * (0.5f - placement.b));
-    const float3 rootColor = lerp(float3(0.016f, 0.033f, 0.008f), float3(0.037f, 0.038f, 0.011f), dry);
-    const float3 tipColor = lerp(float3(0.053f, 0.113f, 0.022f), float3(0.137f, 0.128f, 0.036f), dry);
+    const float3 rootColor = lerp(float3(0.020f, 0.035f, 0.010f), float3(0.050f, 0.047f, 0.020f), dry);
+    const float3 tipColor = lerp(float3(0.070f, 0.116f, 0.030f), float3(0.170f, 0.155f, 0.066f), dry);
     const float colorVariation = lerp(0.86f, 1.15f, GrassRandom(shape >> 8));
-    output.albedo = lerp(rootColor, tipColor, t) * (colorVariation * _grassAlbedoScale);
+    // 멀리서는 풀잎 끝만 보인다. 픽셀보다 작은 밑동의 어두운 색이 점으로 튀지 않게 끝 색으로 모은다.
+    const float tipVisibility = lerp(t, 1.0f, smoothstep(12.0f, 70.0f, distanceToRoot));
+    output.albedo = lerp(rootColor, tipColor, tipVisibility) * (colorVariation * _grassAlbedoScale);
     output.normal = normalize(float3(-0.55f * heading.x, 1.0f, -0.55f * heading.y));
     return output;
 }
