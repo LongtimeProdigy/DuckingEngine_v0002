@@ -100,7 +100,8 @@ struct AtmosphereAbsorptionLayer
 #define DK_SHARED_SHADOW_CASCADES
 #define DK_SHADOW_CASCADE_COUNT 4u
 #define DK_LAST_SHADOW_CASCADE_INDEX (DK_SHADOW_CASCADE_COUNT - 1u)
-#define DK_SHADOW_CASCADE_MAP_SIZE 512u
+#define DK_SHADOW_CASCADE_MAP_SIZE 2048u
+#define DK_SHADOW_DEPTH_BIAS_TEXEL_COUNT 0.5f
 
 struct ShadowCascade
 {
@@ -118,7 +119,7 @@ DK_SHADER_CBUFFER(ShadowCascadeConstantBuffer, b4)
 {
     DK_SHADER_UINT _shadowCascadesEnabled DK_SHADER_DEFAULT(0u);
     float _shadowStrength DK_SHADER_DEFAULT(1.0f);
-    float _shadowBias DK_SHADER_DEFAULT(1.0f);
+    float _shadowBiasTexelCount DK_SHADER_DEFAULT(2.5f);    // 법선 방향으로 조회 위치를 옮기는 거리(캐스케이드 텍셀 수)
     float _shadowCascadeBlend DK_SHADER_DEFAULT(0.1f);
     ShadowCascade _shadowCascades[DK_SHADOW_CASCADE_COUNT];
 };
@@ -570,7 +571,7 @@ struct GpuAssertRecord
     static_assert(offsetof(OceanParams, _normalUAV) == 52);
     static_assert(sizeof(TerrainSectionConstants) == 16);
     static_assert(offsetof(TerrainSectionConstants, _terrainSectionResident) == 8);
-    static_assert(sizeof(TerrainStreamingConstants) == 288);
+    static_assert(sizeof(TerrainStreamingConstants) == 144 + TERRAIN_SECTION_SLOT_COUNT * sizeof(TerrainSectionConstants));
     static_assert(offsetof(TerrainStreamingConstants, _terrainPageTableWidth) == 76);
     static_assert(offsetof(TerrainStreamingConstants, _terrainMinimumSampleX) == 128);
     static_assert(offsetof(TerrainStreamingConstants, _terrainMinimumSampleZ) == 132);
@@ -603,7 +604,7 @@ struct GpuAssertRecord
     static_assert(offsetof(ShadowCascade, _depthIndex) == 76);
     static_assert(sizeof(ShadowCascadeConstantBuffer) == 336, "Match HLSL shadow cascade layout");
     static_assert(offsetof(ShadowCascadeConstantBuffer, _shadowStrength) == 4);
-    static_assert(offsetof(ShadowCascadeConstantBuffer, _shadowBias) == 8);
+    static_assert(offsetof(ShadowCascadeConstantBuffer, _shadowBiasTexelCount) == 8);
     static_assert(offsetof(ShadowCascadeConstantBuffer, _shadowCascadeBlend) == 12);
     static_assert(offsetof(ShadowCascadeConstantBuffer, _shadowCascades) == 16);
     static_assert(sizeof(AtmosphereConstantBuffer) == 228, "Match the HLSL cbuffer layout");

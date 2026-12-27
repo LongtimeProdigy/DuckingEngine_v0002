@@ -33,7 +33,7 @@ namespace DK
 		// Render
 		void prepareShaderData(const float deltaTime) noexcept;
 #if defined(USE_IMGUI)
-		void renderUI() noexcept;
+		void renderUI(float deltaTime) noexcept;
 #endif
 		bool playEffect(const DKString& effectPath, const float3& positionWorld, const float3& directionWorld = float3::Right);
 		uint32 beginRibbon(const DKString& effectPath, const float3& innerWorld, const float3& outerWorld);
@@ -72,6 +72,9 @@ namespace DK
         void drawSceneGeometry(RenderModule& renderModule, const IBufferRef& sceneConstants, const SceneConstantBuffer& sceneConstantsData, bool includeDebug);
         void drawGrass(RenderModule& renderModule);
 		void prepareRibbons(RenderModule& renderModule, float deltaTime);
+#if defined(USE_IMGUI)
+		void drawStatsOverlay(float deltaTime, float positionY) noexcept;
+#endif
 
 	private:
         static constexpr uint32 kAtmosphereLutWidth = ATMOSPHERE_LUT_WIDTH;
@@ -104,6 +107,8 @@ namespace DK
 		uint32 _ribbonPreviewId = 0;
 		float _ribbonPreviewSeconds = -1.0f;
 		uint32 _ribbonPreviewSampleIndex = 0;
+		bool _statsOverlayEnabled = false;
+		DKOptional<DKArray<double, 3>> _previousStatsCameraPositionWorld;
 #endif
         float3 _localGeometryCentre = float3(0, 0, 0);
         float _localGeometryRadius = 50000.0f;

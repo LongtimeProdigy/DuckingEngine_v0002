@@ -307,12 +307,30 @@ namespace DK
 		kWidth = width;
 		kHeight = height;
 
-#if defined(_DK_DEBUG_)
 		const HRESULT timestampResult = _commandQueue->GetTimestampFrequency(&_gpuTimestampFrequency);
 		DK_ASSERT_LOG(SUCCEEDED(timestampResult) && _gpuTimestampFrequency > 0, "GPU timestamp frequency is unavailable");
 		if (FAILED(timestampResult) || _gpuTimestampFrequency == 0)
 			return false;
 
+		// 질의 한 쌍과 readback 하나를 매 프레임 다시 쓰므로 GPU가 처리 중인 프레임은 하나여야 한다.
+		static_assert(kFrameCount == 1);
+		D3D12_QUERY_HEAP_DESC frameQueryDesc = {};
+		frameQueryDesc.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
+		frameQueryDesc.Count = 2;
+		ID3D12QueryHeap* frameQueryHeap = nullptr;
+		const CD3DX12_HEAP_PROPERTIES frameReadbackHeap(D3D12_HEAP_TYPE_READBACK);
+		const CD3DX12_RESOURCE_DESC frameReadbackDesc = CD3DX12_RESOURCE_DESC::Buffer(frameQueryDesc.Count * sizeof(uint64));
+		ID3D12Resource* frameReadback = nullptr;
+		if (FAILED(_device->CreateQueryHeap(&frameQueryDesc, IID_PPV_ARGS(&frameQueryHeap)))
+			|| FAILED(_device->CreateCommittedResource(&frameReadbackHeap, D3D12_HEAP_FLAG_NONE, &frameReadbackDesc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&frameReadback))))
+		{
+			DK_ASSERT_LOG(false, "GPU frame timestamp resource creation failed");
+			return false;
+		}
+		_gpuFrameQueryHeap = frameQueryHeap;
+		_gpuFrameReadback = frameReadback;
+
+#if defined(_DK_DEBUG_)
 		const GpuAssertRecord debugHangData = {};
 		const uint32 debugHangBufferSize = sizeof(debugHangData);
 		const CD3DX12_HEAP_PROPERTIES debugHangHeap(D3D12_HEAP_TYPE_DEFAULT);
@@ -545,6 +563,10 @@ namespace DK
 	{
 		_renderPassInstances.clear();
 		_renderPassMap.clear();
+		_gpuFrameQueryHeap.release();
+		_gpuFrameReadback.release();
+		_gpuFrameTimingPending = false;
+		_gpuFrameMilliseconds = -1.0;
 #if defined(_DK_DEBUG_)
 		_gpuAssertBuffer.reset();
 		_gpuAssertResetUpload.reset();
@@ -1303,13 +1325,17 @@ namespace DK
 				return false;
 			D3D12_SHADER_BYTECODE pixelShaderView = {};
 			RenderResourcePtr<IDxcBlob> pixelShader = nullptr;
-			success = loadShader(
-				pipelineCreateInfo._pixelShaderPath.c_str(), pipelineCreateInfo._pixelShaderEntry.c_str(),
-				ShaderType::PixelShader,
-				pixelShader, pixelShaderView
-			);
-			if (success == false)
-				return false;
+			// 깊이 전용 파이프라인은 픽셀 셰이더가 없다.
+			if (pipelineCreateInfo._pixelShaderPath.empty() == false)
+			{
+				success = loadShader(
+					pipelineCreateInfo._pixelShaderPath.c_str(), pipelineCreateInfo._pixelShaderEntry.c_str(),
+					ShaderType::PixelShader,
+					pixelShader, pixelShaderView
+				);
+				if (success == false)
+					return false;
+			}
 
 			if (prepareRootSignature() == false)
 				return false;
@@ -1947,6 +1973,9 @@ namespace DK
 		}
 
 		_commandList._lastResetIndex = kCurrentBackBufferIndex;
+		// 프레임 중간에 다시 열면 그 이후 구간만 잰다. 현재는 로딩 때만 그렇다.
+		if (_gpuFrameQueryHeap != nullptr)
+			_commandList->EndQuery(_gpuFrameQueryHeap.get(), D3D12_QUERY_TYPE_TIMESTAMP, 0);
 	}
 
 	void RenderModule::execute(const bool isPresent)
@@ -1998,6 +2027,8 @@ namespace DK
 		}
 
 		_fenceValues[kCurrentFrameIndex] = fenceValue;
+		if (isPresent)
+			_gpuFrameTimingPending = true;
 
 #if defined(_DK_DEBUG_)
 		if (isPresent)
@@ -2017,6 +2048,7 @@ namespace DK
 
 		waitForFence(kCurrentFrameIndex);
 		_frameSubmitted = false;
+		readGpuFrameTiming();
 #if defined(_DK_DEBUG_)
 		readGpuTimings();
 		reportGpuAssert();
@@ -3066,29 +3098,12 @@ namespace DK
 		if (_recordedGpuTimingSamples.empty())
 			return;
 
-		// ResolveQueryData may create an internal COPY_DEST buffer and emit warning #1328.
-		// Suppress only that benign runtime warning for this call; keep other diagnostics enabled.
-		// Windows SDK 10.0.19041 does not name CREATERESOURCE_STATE_IGNORED yet.
-		D3D12_MESSAGE_ID ignoredMessage = static_cast<D3D12_MESSAGE_ID>(1328);
-		D3D12_INFO_QUEUE_FILTER filter = {};
-		filter.DenyList.NumIDs = 1;
-		filter.DenyList.pIDList = &ignoredMessage;
-		ID3D12InfoQueue* infoQueue = nullptr;
-		bool filterPushed = false;
-		if (SUCCEEDED(_device->QueryInterface(IID_PPV_ARGS(&infoQueue))))
-			filterPushed = SUCCEEDED(infoQueue->PushStorageFilter(&filter));
-
 		for (size_t firstSample = 0; firstSample < _recordedGpuTimingSamples.size(); firstSample += GPU_TIMINGS_PER_BLOCK)
 		{
 			GpuTimestampBlock& block = _gpuTimestampBlocks[firstSample / GPU_TIMINGS_PER_BLOCK];
 			const uint32 sampleCount = static_cast<uint32>(std::min(_recordedGpuTimingSamples.size() - firstSample, size_t(GPU_TIMINGS_PER_BLOCK)));
-			_commandList->ResolveQueryData(block._queryHeap.get(), D3D12_QUERY_TYPE_TIMESTAMP, 0, sampleCount * 2, block._readback.get(), 0);
+			resolveTimestampQueries(block._queryHeap.get(), sampleCount * 2, block._readback.get());
 		}
-
-		if (filterPushed)
-			infoQueue->PopStorageFilter();
-		if (infoQueue != nullptr)
-			infoQueue->Release();
 	}
 
 	void RenderModule::readGpuTimings()
@@ -3412,6 +3427,48 @@ namespace DK
 		_commandList->Dispatch(groupsX, groupsY, groupsZ);
 	}
 
+	void RenderModule::resolveTimestampQueries(ID3D12QueryHeap* queryHeap, const uint32 queryCount, ID3D12Resource* readback)
+	{
+#if defined(_DK_DEBUG_)
+		// ResolveQueryData may create an internal COPY_DEST buffer and emit warning #1328.
+		// Suppress only that benign runtime warning for this call; keep other diagnostics enabled.
+		// Windows SDK 10.0.19041 does not name CREATERESOURCE_STATE_IGNORED yet.
+		D3D12_MESSAGE_ID ignoredMessage = static_cast<D3D12_MESSAGE_ID>(1328);
+		D3D12_INFO_QUEUE_FILTER filter = {};
+		filter.DenyList.NumIDs = 1;
+		filter.DenyList.pIDList = &ignoredMessage;
+		ID3D12InfoQueue* infoQueue = nullptr;
+		bool filterPushed = false;
+		if (SUCCEEDED(_device->QueryInterface(IID_PPV_ARGS(&infoQueue))))
+			filterPushed = SUCCEEDED(infoQueue->PushStorageFilter(&filter));
+#endif
+		_commandList->ResolveQueryData(queryHeap, D3D12_QUERY_TYPE_TIMESTAMP, 0, queryCount, readback, 0);
+#if defined(_DK_DEBUG_)
+		if (filterPushed)
+			infoQueue->PopStorageFilter();
+		if (infoQueue != nullptr)
+			infoQueue->Release();
+#endif
+	}
+
+	void RenderModule::readGpuFrameTiming()
+	{
+		if (_gpuFrameTimingPending == false)
+			return;
+
+		const D3D12_RANGE readRange = { 0, 2 * sizeof(uint64) };
+		void* address = nullptr;
+		const HRESULT mapResult = _gpuFrameReadback->Map(0, &readRange, &address);
+		DK_ASSERT_LOG(SUCCEEDED(mapResult), "GPU frame timestamp readback failed: 0x%08X", static_cast<uint32>(mapResult));
+		const uint64* ticks = static_cast<const uint64*>(address);
+		const double milliseconds = static_cast<double>(ticks[1] - ticks[0]) * 1000.0 / static_cast<double>(_gpuTimestampFrequency);
+		const D3D12_RANGE noWrites = { 0, 0 };
+		_gpuFrameReadback->Unmap(0, &noWrites);
+		// 숫자가 읽히도록 최근 약 10프레임의 지수 이동 평균을 쓴다.
+		_gpuFrameMilliseconds = _gpuFrameMilliseconds < 0.0 ? milliseconds : _gpuFrameMilliseconds + (milliseconds - _gpuFrameMilliseconds) * 0.1;
+		_gpuFrameTimingPending = false;
+	}
+
 	void RenderModule::endRender()
 	{
 #if defined(_DK_DEBUG_)
@@ -3423,6 +3480,9 @@ namespace DK
 		_commandList->SetDescriptorHeaps(DK_COUNT_OF(heaps), heaps);
 		ImGui_ImplDX12_RenderDrawData(ImGui::GetDrawData(), _commandList._commandList.get());
 #endif // USE_IMGUI
+
+		_commandList->EndQuery(_gpuFrameQueryHeap.get(), D3D12_QUERY_TYPE_TIMESTAMP, 1);
+		resolveTimestampQueries(_gpuFrameQueryHeap.get(), 2, _gpuFrameReadback.get());
 
 		resourceBarrierTransition(_backBufferPassTargets[kCurrentBackBufferIndex]._colors[0]._texture->getTextureBuffer(), D3D12_RESOURCE_STATE_PRESENT);
 
@@ -3465,6 +3525,12 @@ namespace DK
 		_blockCopy = false;
 #endif
 	}
+
+    uint64 RenderModule::getAllocationByteCount(ITexture& texture) const
+    {
+        const D3D12_RESOURCE_DESC desc = texture.getTextureBuffer()._buffer->GetDesc();
+        return const_cast<ID3D12Device8*>(_device.get())->GetResourceAllocationInfo(0, 1, &desc).SizeInBytes;
+    }
 
     bool RenderModule::supportsRaytracing() const
     {

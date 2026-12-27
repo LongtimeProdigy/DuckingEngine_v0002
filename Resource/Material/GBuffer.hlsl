@@ -94,7 +94,7 @@ float4 PSMain(VS_OUTPUT input) : SV_Target
     const float3 transmitted = (1 - F0) * diffuse * transmittedNoL;
     const float3 sunTransmittance = getSunTransmittance(cameraRelativePosition, L);
     const float3 lightFacingNormal = signedNoL >= 0.0f ? N : -N;
-    const float visibility = evaluateSurfaceSunVisibility(cameraRelativePosition + lightFacingNormal * max(_shadowBias, 0.0f), true);
+    const float visibility = evaluateSurfaceSunVisibility(cameraRelativePosition, lightFacingNormal, true);
     const float cloudTransmittance = visibility > 0.0f && _cloudShadowEnabled != 0u ? sampleCloudSunTransmittance(cameraRelativePosition, atmosphereHeight(cameraRelativePosition), L) : 1.0f;
     return float4(ambient + (reflected + transmitted) * atmosphereSunIrradiance() * sunTransmittance * visibility * cloudTransmittance, 1);
 }

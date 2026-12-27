@@ -727,7 +727,7 @@ namespace DK
         const double clipmapRadius = double(Terrain::PATCH_CELL_COUNT_PER_SIDE * 2 - 2) * Terrain::BASE_VERTEX_SPACING * (1u << (Terrain::NUM_CLIPMAP_LEVELS - 1));
         if (cacheAtlasTexelCountX > D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION || cacheAtlasTexelCountY > D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION
 			|| constants._terrainPageTableWidth > D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION || tableHeight > D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION
-			|| constants._terrainOverviewAtlasTexelCountX > D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION || (terrain.hasGrid() == false && double(world._sectionCellCountPerSide) * world._sampleWorldSpacing * 2.0 > clipmapRadius))
+			|| constants._terrainOverviewAtlasTexelCountX > D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION || (terrain.hasGrid() == false && double(world._sectionCellCountPerSide) * world._sampleWorldSpacing * ((TERRAIN_SECTION_SLOT_COUNT_PER_SIDE + 1) / 2) > clipmapRadius))
         {
             DK_ASSERT_LOG(false, "Terrain section layout exceeds the cache or clipmap coverage");
             return false;
@@ -860,7 +860,9 @@ namespace DK
 
 		// 로딩 완료된 Tile중에 현재 필요한 section에 포함되는 tile이면 slot정보를 채우고 GPU에 업로드
         TileLoadResult tileLoadResult;
-        for (uint32 uploads = 0; uploads < 4 && terrain._streamer.takeReady(tileLoadResult);)
+        // 1000 m/s 비행(30fps)에서 4개면 대기 Tile이 약 130개, 12개면 요청 지연분인 약 8개만 남는다. 16개 이상은 차이가 없다.
+        constexpr uint32 kMaxTileUploadsPerFrame = 12;
+        for (uint32 uploads = 0; uploads < kMaxTileUploadsPerFrame && terrain._streamer.takeReady(tileLoadResult);)
         {
             if (tileLoadResult._loaded == false)
             {
@@ -941,6 +943,8 @@ namespace DK
                 missingTiles.push_back(request);
         }
 
+        terrain._pendingTileCount = static_cast<uint32>(missingTiles.size());
+        terrain._residentTileCount = static_cast<uint32>(currentTiles.size()) - terrain._pendingTileCount;
         terrain._streamer.request(currentSections, missingSections, missingTiles);
         terrain._streamingBuffer->upload(&constants);
         if (terrain.hasGrid())

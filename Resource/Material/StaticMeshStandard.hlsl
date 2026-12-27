@@ -100,15 +100,26 @@ float3 sampleWorldNormal(VS_OUTPUT input)
     return safeNormal(T * mapped.x + B * mapped.y + normal * mapped.z);
 }
 
-GBufferOutput PSMain(VS_OUTPUT input)
+// 알파 컷오프에 걸리는 픽셀을 버리고, 남는 픽셀의 디퓨즈 텍스처 색을 반환한다.
+float4 sampleAlphaTestedDiffuse(float2 uv)
 {
-    Texture2D<float4> diffuseTexture = getTexture(_diffuseTexture);
-    const float4 albedo = diffuseTexture.Sample(bilinearRepeatSampler, input._uv);
-    const float3 normal = sampleWorldNormal(input);
-
+    const float4 albedo = getTexture(_diffuseTexture).Sample(bilinearRepeatSampler, uv);
     const float alpha = albedo.w * _opacity;
     if (alpha <= 0.0f || alpha < _alphaCutoff)
         clip(-1);
+    return albedo;
+}
+
+// 깊이 전용 섀도 패스에서 알파 테스트만 수행한다.
+void PSMainShadow(VS_OUTPUT input)
+{
+    sampleAlphaTestedDiffuse(input._uv);
+}
+
+GBufferOutput PSMain(VS_OUTPUT input)
+{
+    const float4 albedo = sampleAlphaTestedDiffuse(input._uv);
+    const float3 normal = sampleWorldNormal(input);
 
     float metallic = _metallic;
     float roughness = _roughness;

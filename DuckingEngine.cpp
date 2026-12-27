@@ -140,7 +140,7 @@ namespace DK
 	void DuckingEngine::Render(const float deltaTime)
 	{
 #if defined(USE_IMGUI)
-		_sceneRenderer->renderUI();
+		_sceneRenderer->renderUI(deltaTime);
 #endif
 		_sceneRenderer->prepareShaderData(deltaTime);
 

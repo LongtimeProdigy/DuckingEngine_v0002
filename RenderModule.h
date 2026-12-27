@@ -689,6 +689,8 @@ do{ \
 		IBufferRef createIndexBuffer(const uint32* data, const uint32 indexCount, IndexBufferViewRef& outView, const wchar_t* debugName);
 		ITextureRef createTexture(const char* debugName, const uint32 width, const uint32 height, const byte* data, const DXGI_FORMAT format, const D3D12_RESOURCE_FLAGS flags, const D3D12_RESOURCE_STATES state, const bool createSRV, const bool createUAV);
 		ITextureRef createTexture(const char* debugName, const uint32 width, const uint32 height, const D3D12_SUBRESOURCE_DATA* initialData, const uint8 mipLevelCount, const DXGI_FORMAT format, const D3D12_RESOURCE_FLAGS flags, const D3D12_RESOURCE_STATES state, const bool createSRV, const bool createUAV);
+		uint64 getAllocationByteCount(ITexture& texture) const;
+		double getGpuFrameMilliseconds() const { return _gpuFrameMilliseconds; }
 		ITextureRef createTexture3D(const char* debugName, const uint32 width, const uint32 height, const uint32 depth, const DXGI_FORMAT format, const D3D12_RESOURCE_FLAGS flags, const D3D12_RESOURCE_STATES state, const bool createSRV, const bool createUAV);
 		ITextureRef loadAndCreateTexture(const DKString& path);
 		bool queueTextureRegion(const ITextureRef& texture, uint32 x, uint32 y, uint32 width, uint32 height, const void* data, uint32 rowPitch);
@@ -733,6 +735,8 @@ do{ \
 		void waitFenceAndResetCommandList();
 		void waitForFence(uint32 frameIndex);
 		void resetCommandList();
+		void resolveTimestampQueries(ID3D12QueryHeap* queryHeap, uint32 queryCount, ID3D12Resource* readback);
+		void readGpuFrameTiming();
 #if defined(_DK_DEBUG_)
 		void reportGpuAssert();
 		uint32 registerGpuTiming(const DKString& name, uint32 parentIndex = UINT32_MAX);
@@ -761,7 +765,6 @@ do{ \
 		DKVector<size_t> _gpuTimingScopeStack;
 		DKVector<uint32> _recordedGpuTimingSamples;
 		DKVector<uint32> _submittedGpuTimingSamples;
-		uint64 _gpuTimestampFrequency = 0;
 		double _gpuTotalMilliseconds = 0.0;
 		double _gpuTotalPeakMilliseconds = 0.0;
 		bool _gpuTimingsPending = false;
@@ -785,6 +788,12 @@ do{ \
 		RenderResourcePtr<ID3D12Fence> _fences[kFrameCount];
 		HANDLE _fenceEvent = nullptr;
 		RenderResourcePtr<IDXGISwapChain4> _swapChain = nullptr;
+		// Release에서도 측정하는 프레임 전체 GPU 시간
+		uint64 _gpuTimestampFrequency = 0;
+		RenderResourcePtr<ID3D12QueryHeap> _gpuFrameQueryHeap;
+		RenderResourcePtr<ID3D12Resource> _gpuFrameReadback;
+		bool _gpuFrameTimingPending = false;
+		double _gpuFrameMilliseconds = -1.0;	// 최근 값의 지수 이동 평균. 측정 전에는 음수다.
 
 		uint32 _renderTargetViewSize = 0;
 		uint32 _bindlessViewSize = 0;
